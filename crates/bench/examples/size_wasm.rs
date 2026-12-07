@@ -2,6 +2,8 @@
 fn main() {
     let bytes = std::fs::read(std::env::args().nth(1).unwrap()).unwrap();
     let sandbox = pdfium_wasm::Sandbox::new().unwrap();
-    let mut document = sandbox.open(&bytes, pdfium_wasm::Limits::default()).unwrap();
+    let mut document = sandbox
+        .open(&bytes, pdfium_wasm::Limits::default())
+        .unwrap();
     println!("{}", document.page_count().unwrap());
 }

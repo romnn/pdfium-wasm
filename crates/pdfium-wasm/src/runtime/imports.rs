@@ -5,7 +5,7 @@
 //! streams exists, so it has no file system, network or environment.
 //! The three directory syscalls Emscripten's libc leaves behind always fail.
 
-use crate::State;
+use super::document::State;
 use wasmtime::{Caller, Extern, Linker};
 
 const WASI: &str = "wasi_snapshot_preview1";
@@ -28,34 +28,60 @@ pub(crate) fn define(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     linker.func_wrap(WASI, "fd_close", |_fd: i32| ERRNO_BADF)?;
     linker.func_wrap(WASI, "fd_read", |_: i32, _: i32, _: i32, _: i32| ERRNO_BADF)?;
     linker.func_wrap(WASI, "fd_seek", |fd: i32, _: i64, _: i32, _: i32| {
-        if (0..=2).contains(&fd) { ERRNO_SPIPE } else { ERRNO_BADF }
+        if (0..=2).contains(&fd) {
+            ERRNO_SPIPE
+        } else {
+            ERRNO_BADF
+        }
     })?;
     linker.func_wrap(WASI, "fd_write", fd_write)?;
     linker.func_wrap(WASI, "clock_time_get", clock_time_get)?;
-    linker.func_wrap(WASI, "environ_sizes_get", |mut caller: Caller<'_, State>, count: i32, size: i32| {
-        if write(&mut caller, count, &0u32.to_le_bytes()) && write(&mut caller, size, &0u32.to_le_bytes()) {
-            ERRNO_SUCCESS
-        } else {
-            ERRNO_FAULT
-        }
-    })?;
+    linker.func_wrap(
+        WASI,
+        "environ_sizes_get",
+        |mut caller: Caller<'_, State>, count: i32, size: i32| {
+            if write(&mut caller, count, &0u32.to_le_bytes())
+                && write(&mut caller, size, &0u32.to_le_bytes())
+            {
+                ERRNO_SUCCESS
+            } else {
+                ERRNO_FAULT
+            }
+        },
+    )?;
     linker.func_wrap(WASI, "environ_get", |_: i32, _: i32| ERRNO_SUCCESS)?;
-    linker.func_wrap("env", "__syscall_getdents64", |_: i32, _: i32, _: i32| -ENOSYS)?;
-    linker.func_wrap("env", "__syscall_unlinkat", |_: i32, _: i32, _: i32| -ENOSYS)?;
+    linker.func_wrap("env", "__syscall_getdents64", |_: i32, _: i32, _: i32| {
+        -ENOSYS
+    })?;
+    linker.func_wrap("env", "__syscall_unlinkat", |_: i32, _: i32, _: i32| {
+        -ENOSYS
+    })?;
     linker.func_wrap("env", "__syscall_rmdir", |_: i32| -ENOSYS)?;
-    linker.func_wrap("pdfium_host", "fallback_font_size", |caller: Caller<'_, State>| {
-        caller.data().fallback_font.as_ref().map_or(0, |font| u32::try_from(font.len()).unwrap_or(0))
-    })?;
-    linker.func_wrap("pdfium_host", "fallback_font_read", |mut caller: Caller<'_, State>, at: i32, len: i32| {
-        let Some(font) = caller.data().fallback_font.clone() else {
-            return -1;
-        };
-        let len = usize::try_from(len).unwrap_or(usize::MAX);
-        match font.get(..len) {
-            Some(bytes) if write(&mut caller, at, bytes) => 0,
-            _ => -1,
-        }
-    })?;
+    linker.func_wrap(
+        "pdfium_host",
+        "fallback_font_size",
+        |caller: Caller<'_, State>| {
+            caller
+                .data()
+                .fallback_font
+                .as_ref()
+                .map_or(0, |font| u32::try_from(font.len()).unwrap_or(0))
+        },
+    )?;
+    linker.func_wrap(
+        "pdfium_host",
+        "fallback_font_read",
+        |mut caller: Caller<'_, State>, at: i32, len: i32| {
+            let Some(font) = caller.data().fallback_font.clone() else {
+                return -1;
+            };
+            let len = usize::try_from(len).unwrap_or(usize::MAX);
+            match font.get(..len) {
+                Some(bytes) if write(&mut caller, at, bytes) => 0,
+                _ => -1,
+            }
+        },
+    )?;
     Ok(())
 }
 
@@ -73,19 +99,26 @@ fn fd_write(mut caller: Caller<'_, State>, fd: i32, iovs: i32, iovs_len: i32, wr
     let (data, state) = memory.data_and_store_mut(&mut caller);
     let mut total: u32 = 0;
     for i in 0..iovs_len {
-        let Some(iov) = slice(data, offset(iovs) + u64::from(i) * 8, 8) else {
+        let iov = slice(data, offset(iovs) + u64::from(i) * 8, 8);
+        let Some([b0, b1, b2, b3, l0, l1, l2, l3]) =
+            iov.and_then(|iov| <[u8; 8]>::try_from(iov).ok())
+        else {
             return ERRNO_FAULT;
         };
-        let base = u32::from_le_bytes([iov[0], iov[1], iov[2], iov[3]]);
-        let len = u32::from_le_bytes([iov[4], iov[5], iov[6], iov[7]]);
+        let base = u32::from_le_bytes([b0, b1, b2, b3]);
+        let len = u32::from_le_bytes([l0, l1, l2, l3]);
         let Some(bytes) = slice(data, u64::from(base), u64::from(len)) else {
             return ERRNO_FAULT;
         };
         let room = MAX_OUTPUT.saturating_sub(state.output.len());
-        state.output.extend_from_slice(&bytes[..bytes.len().min(room)]);
+        state.output.extend(bytes.iter().take(room));
         total = total.saturating_add(len);
     }
-    if write(&mut caller, written, &total.to_le_bytes()) { ERRNO_SUCCESS } else { ERRNO_FAULT }
+    if write(&mut caller, written, &total.to_le_bytes()) {
+        ERRNO_SUCCESS
+    } else {
+        ERRNO_FAULT
+    }
 }
 
 /// Wall-clock time for clock 0, and time since the instance started for every other clock.
@@ -98,7 +131,11 @@ fn clock_time_get(mut caller: Caller<'_, State>, id: i32, _precision: i64, out: 
         caller.data().started.elapsed().as_nanos()
     };
     let nanos = u64::try_from(nanos).unwrap_or(u64::MAX);
-    if write(&mut caller, out, &nanos.to_le_bytes()) { ERRNO_SUCCESS } else { ERRNO_FAULT }
+    if write(&mut caller, out, &nanos.to_le_bytes()) {
+        ERRNO_SUCCESS
+    } else {
+        ERRNO_FAULT
+    }
 }
 
 fn memory(caller: &mut Caller<'_, State>) -> Option<wasmtime::Memory> {
@@ -125,6 +162,10 @@ fn write(caller: &mut Caller<'_, State>, at: i32, bytes: &[u8]) -> bool {
         return false;
     };
     memory
-        .write(caller, usize::try_from(offset(at)).unwrap_or(usize::MAX), bytes)
+        .write(
+            caller,
+            usize::try_from(offset(at)).unwrap_or(usize::MAX),
+            bytes,
+        )
         .is_ok()
 }

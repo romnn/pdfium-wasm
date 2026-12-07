@@ -69,21 +69,23 @@ def startup():
         rows = [json.loads(line) for line in open(f"{raw}/startup.jsonl")]
     except FileNotFoundError:
         return
+    compile = [r["compile_ms"] for r in rows]
     load = [r["load_ms"] for r in rows]
-    inst = [statistics.median(r["instantiate_ms"]) for r in rows]
+    opens = [statistics.median(r["open_ms"]) for r in rows]
+    drops = [statistics.median(r["drop_ms"]) for r in rows]
     native = [r["native_load_ms"] for r in rows]
     print("\n| Startup | Median (range) over runs |")
     print("|---|---|")
-    print(f"| Load the precompiled module (Engine, deserialize, link) ms | {cell(load)} |")
-    print(f"| Instantiate per request (instance, libc init, FPDF_InitLibrary) ms | {cell(inst)} |")
-    if "drop_ms" in rows[0]:
-        drops = [statistics.median(r["drop_ms"]) for r in rows]
-        print(f"| Drop an instance ms | {cell(drops)} |")
+    print(f"| Compile the module into an empty cache ms | {cell(compile)} |")
+    print(f"| Load the module from the cache (Engine, Module::new, link) ms | {cell(load)} |")
+    print(f"| Open the 3-page fixture (instance, libc init, FPDF_InitLibrary, open) ms | {cell(opens)} |")
+    print(f"| Drop a document ms | {cell(drops)} |")
     print(f"| Native pdfium first use (extract, dlopen, FPDF_InitLibrary) ms | {cell(native)} |")
     print(f"| Module size: wasm / precompiled | {rows[0]['wasm_bytes'] / 2**20:.2f} MiB / "
           f"{rows[0]['compiled_bytes'] / 2**20:.2f} MiB |")
-    loads = [float(r["load"].split()[0]) for r in rows]
-    print(f"\nRuns: {len(rows)}, each a fresh process timing 200 instantiations; load {min(loads):.1f}–{max(loads):.1f}.")
+    loads = [float(r["load"].split()[0]) for r in rows if r["load"]]
+    load_range = f"; load {min(loads):.1f}–{max(loads):.1f}" if loads else ""
+    print(f"\nRuns: {len(rows)}, each a fresh process timing 200 opens{load_range}.")
 
 
 def parallel():

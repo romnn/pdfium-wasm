@@ -1,5 +1,5 @@
 """Writes PDFs whose damage sends pdfium's C libraries through setjmp/longjmp, which the wasm
-build compiles to wasm exceptions, into corpus/generated/:
+build compiles to wasm exceptions, into the directory given as its argument:
 
 broken-jpeg.pdf   A DCT image whose scan names a component its frame does not have: libjpeg
                   stops with "Invalid component ID" through its error_exit, which longjmps
@@ -15,6 +15,7 @@ import hashlib
 import pathlib
 import struct
 import sys
+import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from make_hostile import page_objects, stream, write_pdf  # noqa: E402
@@ -76,14 +77,14 @@ def broken_cmap(path: pathlib.Path) -> None:
             b"<< /Type /FontDescriptor /FontName /DejaVuSans /Flags 32 "
             b"/FontBBox [-1021 -463 1793 1232] /ItalicAngle 0 /Ascent 928 /Descent -236 "
             b"/CapHeight 729 /StemV 80 /FontFile2 7 0 R >>",
-            stream(b"/Length1 %d" % len(font), font),
+            stream(b"/Length1 %d /Filter /FlateDecode" % len(font), zlib.compress(font, 9)),
         ],
     )
     write_pdf(path, objects)
 
 
 def main() -> None:
-    out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "corpus/generated")
+    out = pathlib.Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     broken_jpeg(out / "broken-jpeg.pdf")
     broken_cmap(out / "broken-cmap.pdf")

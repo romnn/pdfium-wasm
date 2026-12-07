@@ -1,0 +1,256 @@
+//! The sandbox: the module compiled once by wasmtime, and an instance for every document.
+
+mod document;
+mod error;
+mod imports;
+
+pub use document::{Document, PageSize, RenderedPage};
+pub use error::Error;
+
+use crate::MODULE;
+use document::State;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use wasmtime::{Engine, InstancePre, Linker, Module, Store};
+
+/// How often the epoch advances, which bounds how late a deadline or cancellation lands.
+const EPOCH_TICK: Duration = Duration::from_millis(2);
+
+/// Bounds for one document's instance.
+#[derive(Debug, Clone)]
+pub struct Limits {
+    /// The most linear memory the instance may have, in bytes.
+    /// The module starts with 16 MiB, 8 MiB of which is its stack, which pdfium touches as it
+    /// needs it.
+    pub memory_bytes: usize,
+    /// How long the document may take, from opening it to its last call.
+    /// A duration too long to add to the current time means no deadline.
+    pub timeout: Duration,
+    /// Cancels the document's running and future calls when triggered.
+    pub cancel: CancelToken,
+}
+
+impl Default for Limits {
+    /// 512 MiB of memory and 30 seconds.
+    fn default() -> Self {
+        Self {
+            memory_bytes: 512 * 1024 * 1024,
+            timeout: Duration::from_secs(30),
+            cancel: CancelToken::default(),
+        }
+    }
+}
+
+/// Cancels a document from any thread.
+///
+/// A call running in pdfium stops at the next epoch tick, about 2 ms, once its thread is
+/// scheduled; every later call fails with [`Error::Cancelled`].
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    /// Cancels the documents opened with this token.
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// The compiled module and the engine that runs it; open documents from it on any thread.
+///
+/// Creating one compiles the module, or loads it from wasmtime's cache; keep one per process
+/// and share it.
+pub struct Sandbox {
+    pre: InstancePre<State>,
+    ticker: Arc<Ticker>,
+    fallback_font: Option<Arc<[u8]>>,
+}
+
+impl Sandbox {
+    /// Creates a sandbox with the default configuration; see [`SandboxBuilder`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Setup`] when wasmtime cannot compile or link the module.
+    pub fn new() -> Result<Self, Error> {
+        SandboxBuilder::default().build()
+    }
+
+    /// Starts a sandbox with a custom configuration.
+    #[must_use]
+    pub fn builder() -> SandboxBuilder {
+        SandboxBuilder::default()
+    }
+
+    /// Opens a PDF in a new instance bounded by `limits`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Password`] or [`Error::Open`] when pdfium cannot open the document, and
+    /// the limit errors when opening it hits one; see [`Error`].
+    pub fn open(&self, bytes: &[u8], limits: Limits) -> Result<Document, Error> {
+        Document::open(self, bytes, limits)
+    }
+}
+
+/// Where compiled code is cached between processes.
+enum CacheSetting {
+    /// wasmtime's default cache directory, when one can be found.
+    UserDefault,
+    /// The caller's cache, or none.
+    Chosen(Option<wasmtime::Cache>),
+}
+
+/// Configures a [`Sandbox`].
+///
+/// The defaults suit most uses:
+///
+/// - wasmtime compiles the module with Cranelift on all cores, optimized for speed;
+/// - wasmtime's cache, in the user's cache directory (`~/.cache/wasmtime` on Linux), keeps the
+///   compiled module between processes, unless that directory cannot be found.
+pub struct SandboxBuilder {
+    config: wasmtime::Config,
+    cache: CacheSetting,
+    fallback_font: Option<Arc<[u8]>>,
+}
+
+impl Default for SandboxBuilder {
+    fn default() -> Self {
+        Self {
+            config: wasmtime::Config::new(),
+            cache: CacheSetting::UserDefault,
+            fallback_font: None,
+        }
+    }
+}
+
+impl SandboxBuilder {
+    /// Changes wasmtime's configuration, such as its compiler or memory settings.
+    ///
+    /// These are the host's settings and are trusted as such: the sandbox's guarantees hold for
+    /// wasmtime's defaults, and a setting can weaken them.
+    /// A `max_wasm_stack` larger than the calling thread's stack lets a document overflow that
+    /// stack and abort the process, and a custom memory creator decides where linear memory
+    /// lives.
+    /// Exception handling and epoch interruption stay on whatever `configure` does, since the
+    /// module needs the first and the deadlines the second.
+    /// The cache is set with [`SandboxBuilder::cache`], which overrides one set here.
+    #[must_use]
+    pub fn configure(mut self, configure: impl FnOnce(&mut wasmtime::Config)) -> Self {
+        configure(&mut self.config);
+        self
+    }
+
+    /// Caches compiled code in `cache`, or nowhere with `None`, instead of wasmtime's default
+    /// cache directory.
+    ///
+    /// The cache holds native code that wasmtime loads without checking it, so only the
+    /// process's own user may be able to write its directory.
+    #[must_use]
+    pub fn cache(mut self, cache: Option<wasmtime::Cache>) -> Self {
+        self.cache = CacheSetting::Chosen(cache);
+        self
+    }
+
+    /// Draws CJK text in fonts a document does not embed with `font`, a TrueType or OpenType file
+    /// (not a collection).
+    ///
+    /// pdfium has no CJK font of its own, so without one such text is left out of renders; its
+    /// extracted text is the same either way.
+    /// An instance reads the font only when a document needs it.
+    #[must_use]
+    pub fn fallback_font(mut self, font: Vec<u8>) -> Self {
+        self.fallback_font = Some(font.into());
+        self
+    }
+
+    /// Compiles the module, or loads it from the cache, and starts the epoch thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Setup`] when the configuration is invalid or turns on fuel, which the
+    /// sandbox does not supply, or when wasmtime cannot compile or link the module.
+    pub fn build(self) -> Result<Sandbox, Error> {
+        let Self {
+            mut config,
+            cache,
+            fallback_font,
+        } = self;
+        config.cache(match cache {
+            CacheSetting::UserDefault => wasmtime::Cache::new(wasmtime::CacheConfig::new()).ok(),
+            CacheSetting::Chosen(cache) => cache,
+        });
+        config.wasm_exceptions(true);
+        config.epoch_interruption(true);
+        let engine = Engine::new(&config).map_err(|err| setup(&err))?;
+        // With fuel on, the first call would trap for lack of it.
+        if Store::new(&engine, ()).get_fuel().is_ok() {
+            return Err(Error::Setup {
+                message: "consume_fuel is not supported; Limits::timeout bounds a document's time"
+                    .into(),
+            });
+        }
+        let module = Module::new(&engine, MODULE).map_err(|err| setup(&err))?;
+        let mut linker = Linker::new(&engine);
+        imports::define(&mut linker).map_err(|err| setup(&err))?;
+        let pre = linker.instantiate_pre(&module).map_err(|err| setup(&err))?;
+        let ticker = Arc::new(Ticker::start(engine)?);
+        Ok(Sandbox {
+            pre,
+            ticker,
+            fallback_font,
+        })
+    }
+}
+
+fn setup(err: &wasmtime::Error) -> Error {
+    Error::Setup {
+        message: format!("{err:#}"),
+    }
+}
+
+/// Advances the engine's epoch every [`EPOCH_TICK`], so that running code checks its deadline.
+/// The sandbox and every document hold it, so it runs while any of them can still run code.
+struct Ticker {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Ticker {
+    fn start(engine: Engine) -> Result<Self, Error> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = std::thread::Builder::new()
+            .name("pdfium-wasm-epoch".into())
+            .spawn({
+                let stop = Arc::clone(&stop);
+                move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        std::thread::sleep(EPOCH_TICK);
+                        engine.increment_epoch();
+                    }
+                }
+            })
+            .map_err(|err| Error::Setup {
+                message: format!("cannot spawn the epoch thread: {err}"),
+            })?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Ticker {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            // The loop cannot panic, and a panicked ticker has nothing left to stop.
+            thread.join().unwrap_or_default();
+        }
+    }
+}

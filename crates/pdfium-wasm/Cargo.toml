@@ -1,15 +1,42 @@
 [package]
 name = "pdfium-wasm"
-description = "pdfium compiled to WASI, run in wasmtime with a memory cap and a deadline per document"
+description = "pdfium compiled to WebAssembly, run in wasmtime with a memory cap, a deadline and cancellation for every PDF"
 version.workspace = true
 edition.workspace = true
-publish.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["pdf", "pdfium", "wasm", "sandbox", "wasmtime"]
+categories = ["text-processing", "multimedia::images", "wasm"]
+include = ["/src", "/module", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[features]
+default = ["runtime"]
+# The sandbox: runs the module in wasmtime. Without it the crate holds only the module, `MODULE`,
+# for another WebAssembly runtime.
+runtime = ["dep:wasmtime", "dep:thiserror"]
 
 [dependencies]
-# Runtime only: the module is compiled at build time, so Cranelift stays out of the binary.
-# `gc` carries the exception references that setjmp/longjmp compile to.
-wasmtime = { workspace = true, features = ["runtime", "std", "gc", "gc-drc"] }
-thiserror.workspace = true
+thiserror = { workspace = true, optional = true }
+# `gc` carries the exception references setjmp/longjmp compile to; `cache` keeps compiled code
+# between runs.
+wasmtime = { workspace = true, optional = true, features = [
+  "cache",
+  "cranelift",
+  "gc",
+  "gc-drc",
+  "parallel-compilation",
+  "runtime",
+  "std",
+] }
 
-[build-dependencies]
-wasmtime = { workspace = true, features = ["cranelift", "std", "gc", "gc-drc", "runtime", "parallel-compilation"] }
+[dev-dependencies]
+color-eyre.workspace = true
+
+[[test]]
+name = "safety"
+required-features = ["runtime"]
+
+[[test]]
+name = "smoke"
+required-features = ["runtime"]

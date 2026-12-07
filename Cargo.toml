@@ -5,19 +5,35 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-publish = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/romnn/pdfium-wasm"
 
 [workspace.dependencies]
-# 51.0.1 is inside the 14-day dependency cooldown.
-wasmtime = { version = "=51.0.0", default-features = false }
+# wasmtime is part of the public API (`pdfium_wasm::wasmtime`), so a new major is a breaking
+# release of this crate.
+wasmtime = { version = "51.0.0", default-features = false }
 thiserror = "2"
+color-eyre = "0.6"
 
 [profile.release]
 debug = "line-tables-only"
 
-# build.rs compiles the module with Cranelift; unoptimized, that takes a minute.
-[profile.dev.build-override]
+# A sandbox compiles the module with Cranelift; unoptimized, that takes over a minute, so debug
+# builds and tests optimize the compiler.
+[profile.dev.package.cranelift-codegen]
 opt-level = 3
 
-[profile.release.build-override]
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.wasmparser]
+opt-level = 3
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
 opt-level = 3

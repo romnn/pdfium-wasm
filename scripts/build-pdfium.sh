@@ -94,4 +94,18 @@ em++ "${COMMON[@]}" \
 
 echo "$PDFIUM_REV" > "$OUT/pdfium.rev"
 ls -l "$OUT/pdfium.wasm"
-echo "pdfium $PDFIUM_REV, emscripten $EMSDK_VERSION"
+
+if [ -z "${SIMD:-}" ]; then
+  step "publish to crates/pdfium-wasm/module"
+  # The module and its notices are assembled beside the old ones and replace them together, so
+  # a failure leaves the published module as it was.
+  MODULE="$ROOT/crates/pdfium-wasm/module"
+  rm -rf "$MODULE.new"
+  mkdir -p "$MODULE.new"
+  "$ROOT/scripts/collect-licenses.sh" "$SRC" "$GN_OUT" "$EMSCRIPTEN" "$MODULE.new/licenses"
+  cp "$OUT/pdfium.wasm" "$MODULE.new/pdfium.wasm"
+  rm -rf "$MODULE.old"
+  mv "$MODULE" "$MODULE.old"
+  mv "$MODULE.new" "$MODULE"
+  rm -rf "$MODULE.old"
+fi

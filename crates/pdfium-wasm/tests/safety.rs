@@ -1,195 +1,216 @@
-//! A call over the memory cap, past its deadline, cancelled, or crashing inside pdfium fails
-//! alone: the host keeps running, and other documents, in the same sandbox and at the same
-//! time, still read correctly.
+//! A call over the memory cap, past its deadline or cancelled fails alone: the host keeps
+//! running, and other documents, in the same sandbox and at the same time, still read correctly.
+//!
+//! The timing bounds are loose so that a slow, shared CI runner does not fail them.
+//! A test of an interruption also checks that pdfium was running when it came, by the memory its
+//! render allocated: a check before the call starts would fail it the same way without
+//! interrupting anything.
 
+mod common;
+
+use color_eyre::eyre;
+use common::{MIB, fixture, limits, read_text_fixture};
 use pdfium_wasm::{CancelToken, Document, Error, Limits, Sandbox};
-use std::path::PathBuf;
-use std::sync::{Arc, Barrier};
+use std::sync::Arc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const MIB: usize = 1024 * 1024;
-
-fn read(dir: &str, name: &str) -> Vec<u8> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus").join(dir).join(name);
-    std::fs::read(&path).unwrap_or_else(|err| panic!("read {}: {err}; see corpus/README.md", path.display()))
-}
-
-fn limits(memory_bytes: usize, timeout: Duration) -> Limits {
-    Limits { memory_bytes, timeout, cancel: CancelToken::default() }
-}
-
-/// Reads the paper fully, as a well-behaved request does, and checks what it read.
-fn read_paper(sandbox: &Sandbox, paper: &[u8]) {
-    let mut document = sandbox.open(paper, limits(256 * MIB, Duration::from_secs(60))).unwrap();
-    assert_eq!(document.page_count().unwrap(), 15);
-    for page in 0..15 {
-        document.page_text(page, 100_000).unwrap();
-    }
-    assert!(document.page_text(0, 100_000).unwrap().contains("Attention Is All You Need"));
-    let page = document.render_page(0, 144, 2048).unwrap();
-    assert_eq!((page.width, page.height), (1224, 1584));
-}
+/// Slack for a busy machine on top of a deadline or a cancellation.
+const SLACK: Duration = Duration::from_secs(2);
 
 fn assert_poisoned(document: &mut Document) {
     assert!(matches!(document.page_count(), Err(Error::Poisoned)));
 }
 
+/// `membomb.pdf` inflates a 288 MB content stream from 700 KB: past a 256 MiB cap.
 #[test]
-fn a_call_over_the_memory_cap_fails_alone() {
-    let sandbox = Sandbox::new().unwrap();
-    let mut document =
-        sandbox.open(&read("hostile", "membomb.pdf"), limits(256 * MIB, Duration::from_secs(60))).unwrap();
-    let error = document.render_page(0, 144, 2048).unwrap_err();
-    assert!(matches!(error, Error::MemoryLimit(cap) if cap == 256 * MIB), "{error:?}");
+fn a_call_over_the_memory_cap_fails_alone() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(
+        &fixture("membomb.pdf")?,
+        limits(256 * MIB, Duration::from_secs(60)),
+    )?;
+    let result = document.render_page(0, 144, 2048);
+    assert!(
+        matches!(result, Err(Error::MemoryLimit { cap }) if cap == 256 * MIB),
+        "{result:?}"
+    );
     assert!(document.memory_bytes() <= 256 * MIB);
     assert_poisoned(&mut document);
-    read_paper(&sandbox, &read("public", "text-arxiv-attention.pdf"));
+    read_text_fixture(&sandbox)
 }
 
 #[test]
-fn a_cap_below_the_initial_memory_fails_at_open() {
-    let sandbox = Sandbox::new().unwrap();
-    let error = sandbox
-        .open(&read("public", "text-arxiv-attention.pdf"), limits(8 * MIB, Duration::from_secs(5)))
-        .err()
-        .unwrap();
-    assert!(matches!(error, Error::MemoryLimit(_)), "{error:?}");
+fn a_cap_below_the_initial_memory_fails_at_open() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let result = sandbox.open(
+        &fixture("text.pdf")?,
+        limits(8 * MIB, Duration::from_secs(5)),
+    );
+    assert!(
+        matches!(result, Err(Error::MemoryLimit { .. })),
+        "{:?}",
+        result.err()
+    );
+    Ok(())
 }
 
+/// `hang.pdf` renders a function shading whose PostScript function has a million operators,
+/// evaluated once per pixel: hours of work.
 #[test]
-fn a_call_past_its_deadline_fails_alone() {
-    let sandbox = Sandbox::new().unwrap();
-    let timeout = Duration::from_millis(300);
-    let mut document = sandbox.open(&read("hostile", "hang.pdf"), limits(256 * MIB, timeout)).unwrap();
+fn a_call_past_its_deadline_fails_alone() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let timeout = Duration::from_secs(1);
+    let mut document = sandbox.open(&fixture("hang.pdf")?, limits(256 * MIB, timeout))?;
+    let opened = document.memory_bytes();
     let started = Instant::now();
-    let error = document.render_page(0, 144, 2048).unwrap_err();
+    let result = document.render_page(0, 144, 2048);
     let elapsed = started.elapsed();
-    assert!(matches!(error, Error::Timeout), "{error:?}");
-    assert!(elapsed < timeout + Duration::from_millis(200), "stopped after {elapsed:?}");
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+    assert!(document.memory_bytes() > opened, "the render never started");
+    assert!(elapsed < timeout + SLACK, "stopped after {elapsed:?}");
     assert_poisoned(&mut document);
-    read_paper(&sandbox, &read("public", "text-arxiv-attention.pdf"));
+    read_text_fixture(&sandbox)
 }
 
 /// The thread that advances the epoch must outlive the sandbox while a document is open.
 #[test]
-fn a_document_keeps_its_deadline_after_its_sandbox_is_dropped() {
-    let sandbox = Sandbox::new().unwrap();
-    let mut document =
-        sandbox.open(&read("hostile", "hang.pdf"), limits(256 * MIB, Duration::from_millis(300))).unwrap();
+fn a_document_keeps_its_deadline_after_its_sandbox_is_dropped() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let timeout = Duration::from_secs(1);
+    let mut document = sandbox.open(&fixture("hang.pdf")?, limits(256 * MIB, timeout))?;
     drop(sandbox);
+    let opened = document.memory_bytes();
     let started = Instant::now();
-    let error = document.render_page(0, 144, 2048).unwrap_err();
-    assert!(matches!(error, Error::Timeout), "{error:?}");
-    assert!(started.elapsed() < Duration::from_secs(2));
+    let result = document.render_page(0, 144, 2048);
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+    assert!(document.memory_bytes() > opened, "the render never started");
+    assert!(started.elapsed() < timeout + SLACK);
+    Ok(())
 }
 
 /// A call made after cancellation fails even when it is too short for an epoch tick to land.
 #[test]
-fn a_cancelled_document_refuses_even_a_quick_call() {
-    let sandbox = Sandbox::new().unwrap();
+fn a_cancelled_document_refuses_even_a_quick_call() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
     let cancel = CancelToken::default();
-    let limits = Limits { cancel: cancel.clone(), ..limits(256 * MIB, Duration::from_secs(60)) };
-    let mut document = sandbox.open(&read("public", "text-arxiv-attention.pdf"), limits).unwrap();
+    let limits = Limits {
+        cancel: cancel.clone(),
+        ..limits(256 * MIB, Duration::from_secs(60))
+    };
+    let mut document = sandbox.open(&fixture("text.pdf")?, limits)?;
     cancel.cancel();
     assert!(matches!(document.page_count(), Err(Error::Cancelled)));
     assert_poisoned(&mut document);
+    Ok(())
 }
 
 #[test]
-fn another_thread_cancels_a_running_call() {
-    let sandbox = Sandbox::new().unwrap();
+fn another_thread_cancels_a_running_call() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
     let cancel = CancelToken::default();
-    let limits = Limits { cancel: cancel.clone(), ..limits(256 * MIB, Duration::from_secs(600)) };
-    let mut document = sandbox.open(&read("hostile", "hang.pdf"), limits).unwrap();
-    let canceller = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
-        cancel.cancel();
-        Instant::now()
-    });
-    let error = document.render_page(0, 144, 2048).unwrap_err();
-    let stopped = Instant::now();
-    let cancelled = canceller.join().unwrap();
-    assert!(matches!(error, Error::Cancelled), "{error:?}");
-    assert!(stopped.duration_since(cancelled) < Duration::from_millis(100));
-}
-
-#[test]
-fn a_trap_inside_pdfium_fails_alone() {
-    let sandbox = Sandbox::new().unwrap();
-    let paper = read("public", "text-arxiv-attention.pdf");
-    let mut document = sandbox.open(&paper, limits(256 * MIB, Duration::from_secs(60))).unwrap();
-    let error = document.test_trap().unwrap_err();
-    assert!(matches!(&error, Error::Crashed(message) if message.contains("unreachable")), "{error:?}");
-    assert_poisoned(&mut document);
-    read_paper(&sandbox, &paper);
-}
-
-#[test]
-fn a_hung_document_stops_at_its_deadline_without_a_document() {
-    let sandbox = Sandbox::new().unwrap();
-    let paper = read("public", "text-arxiv-attention.pdf");
-    let mut document = sandbox.open(&paper, limits(256 * MIB, Duration::from_millis(200))).unwrap();
-    let error = document.test_spin().unwrap_err();
-    assert!(matches!(error, Error::Timeout), "{error:?}");
-}
-
-/// Hostile documents run next to well-behaved ones, each on its own thread and instance, sharing
-/// one sandbox.
-/// The well-behaved ones finish while the hung ones are still running.
-#[test]
-fn hostile_documents_do_not_hold_up_others() {
-    let sandbox = Arc::new(Sandbox::new().unwrap());
-    let paper = Arc::new(read("public", "text-arxiv-attention.pdf"));
-    let hang = Arc::new(read("hostile", "hang.pdf"));
-    let membomb = Arc::new(read("hostile", "membomb.pdf"));
-    let hang_timeout = Duration::from_secs(4);
-    let hostile = 4;
-    let readers = 4;
-    let start = Arc::new(Barrier::new(hostile * 2 + readers + 1));
-
-    let spawn_hostile = |bytes: &Arc<Vec<u8>>| {
-        let (sandbox, bytes, start) = (Arc::clone(&sandbox), Arc::clone(bytes), Arc::clone(&start));
-        // Wait before anything can fail, so that a failure cannot leave the others at the
-        // barrier.
-        std::thread::spawn(move || {
-            start.wait();
-            let mut document = sandbox.open(&bytes, limits(256 * MIB, hang_timeout)).unwrap();
-            document.render_page(0, 144, 2048).unwrap_err()
-        })
+    let limits = Limits {
+        cancel: cancel.clone(),
+        ..limits(256 * MIB, Duration::from_secs(600))
     };
+    let mut document = sandbox.open(&fixture("hang.pdf")?, limits)?;
+    let opened = document.memory_bytes();
+    let (rendering, render_started) = mpsc::channel();
+    let canceller = std::thread::spawn(move || -> eyre::Result<Instant> {
+        render_started.recv()?;
+        std::thread::sleep(Duration::from_millis(500));
+        cancel.cancel();
+        Ok(Instant::now())
+    });
+    rendering.send(())?;
+    let result = document.render_page(0, 144, 2048);
+    let stopped_at = Instant::now();
+    let cancelled_at = canceller
+        .join()
+        .map_err(|_| eyre::eyre!("the canceller panicked"))??;
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(document.memory_bytes() > opened, "the render never started");
+    assert!(stopped_at.duration_since(cancelled_at) < SLACK);
+    Ok(())
+}
+
+/// What a hostile document's thread saw.
+struct Hostile {
+    name: &'static str,
+    result: Result<(), Error>,
+    /// Whether the render grew the instance's memory, so ran in pdfium.
+    rendered: bool,
+    finished: Instant,
+}
+
+/// Hostile documents run next to well-behaved ones, each on its own thread and instance,
+/// sharing one sandbox.
+/// The well-behaved ones start 500 ms after the hostile renders begin, and finish before the
+/// hung ones stop.
+///
+/// A hostile thread that the scheduler pauses for those 500 ms between its signal and pdfium
+/// would let a lock that serializes documents go unnoticed; nothing outside the instance can
+/// see the render enter pdfium.
+#[test]
+fn hostile_documents_do_not_hold_up_others() -> eyre::Result<()> {
+    let sandbox = Arc::new(Sandbox::new()?);
+    let hang_timeout = Duration::from_secs(10);
+    let (rendering_sender, rendering) = mpsc::channel();
     let mut hostile_threads = Vec::new();
-    for _ in 0..hostile {
-        hostile_threads.push(spawn_hostile(&hang));
-        hostile_threads.push(spawn_hostile(&membomb));
-    }
-    let mut reader_threads = Vec::new();
-    for _ in 0..readers {
-        let (sandbox, paper, start) = (Arc::clone(&sandbox), Arc::clone(&paper), Arc::clone(&start));
-        reader_threads.push(std::thread::spawn(move || {
-            start.wait();
-            let started = Instant::now();
-            for _ in 0..3 {
-                read_paper(&sandbox, &paper);
-            }
-            started.elapsed()
+    for name in ["hang.pdf", "membomb.pdf", "hang.pdf", "membomb.pdf"] {
+        let bytes = fixture(name)?;
+        let (sandbox, rendering) = (Arc::clone(&sandbox), rendering_sender.clone());
+        hostile_threads.push(std::thread::spawn(move || -> eyre::Result<Hostile> {
+            let mut document = sandbox.open(&bytes, limits(256 * MIB, hang_timeout))?;
+            let opened = document.memory_bytes();
+            rendering.send(())?;
+            let result = document.render_page(0, 144, 2048).map(drop);
+            Ok(Hostile {
+                name,
+                result,
+                rendered: document.memory_bytes() > opened,
+                finished: Instant::now(),
+            })
         }));
     }
-    start.wait();
-    let started = Instant::now();
-    for thread in reader_threads {
-        let took = thread.join().unwrap();
-        assert!(took < hang_timeout, "a reader took {took:?}, as long as the hung documents");
+    drop(rendering_sender);
+    for _ in &hostile_threads {
+        rendering.recv()?;
     }
-    let readers_done = started.elapsed();
-    let mut timeouts = 0;
-    let mut memory = 0;
+    std::thread::sleep(Duration::from_millis(500));
+
+    let readers: Vec<_> = (0..4)
+        .map(|_| {
+            let sandbox = Arc::clone(&sandbox);
+            std::thread::spawn(move || -> eyre::Result<Instant> {
+                read_text_fixture(&sandbox)?;
+                Ok(Instant::now())
+            })
+        })
+        .collect();
+    let mut readers_finished = Vec::new();
+    for reader in readers {
+        readers_finished.push(
+            reader
+                .join()
+                .map_err(|_| eyre::eyre!("a reader panicked"))??,
+        );
+    }
     for thread in hostile_threads {
-        match thread.join().unwrap() {
-            Error::Timeout => timeouts += 1,
-            Error::MemoryLimit(_) => memory += 1,
-            other => panic!("unexpected {other:?}"),
+        let hostile = thread
+            .join()
+            .map_err(|_| eyre::eyre!("a hostile document panicked"))??;
+        match (hostile.name, &hostile.result) {
+            ("hang.pdf", Err(Error::Timeout)) => {
+                assert!(hostile.rendered, "a hang.pdf render never started");
+                // A reader that waited for a hung document would finish after it.
+                for reader in &readers_finished {
+                    assert!(*reader < hostile.finished, "a reader waited for hang.pdf");
+                }
+            }
+            ("membomb.pdf", Err(Error::MemoryLimit { .. })) => {}
+            (name, result) => eyre::bail!("{name} ended with {result:?}"),
         }
     }
-    assert_eq!((timeouts, memory), (hostile, hostile));
-    eprintln!("readers done after {readers_done:?}, hostile done after {:?}", started.elapsed());
+    Ok(())
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Rebuilds the corpus: public PDFs (checked against SHA256SUMS.public), files from pdfium's
-# own test resources at the built revision, and the generated hostile PDFs.
+# Rebuilds the benchmark corpus: public PDFs (checked against SHA256SUMS.public) and files from
+# pdfium's own test resources at the built revision.
+# The tests' fixtures are separate; see scripts/make-fixtures.sh.
 set -euo pipefail
 CORPUS="$(cd "$(dirname "$0")" && pwd -P)"
 UA="pdf-corpus-fetch"
@@ -31,8 +32,3 @@ for f in jpx_lzw bug_631912 bug_1646 bug_42270471 bug_1591 bug_1919 annotation_s
   363015187 text_form_multiple rotated_text_90 bug_431824298; do
   cp "$CORPUS/../build/pdfium/testing/resources/$f.pdf" .
 done
-python3 -I "$CORPUS/make_hostile.py" "$CORPUS/hostile"
-python3 -I "$CORPUS/make_fonts.py" "$CORPUS/generated"
-python3 -I "$CORPUS/make_malformed.py" "$CORPUS/generated"
-# A document that needs a user password.
-qpdf --encrypt user owner 256 -- "$CORPUS/public/text-arxiv-attention.pdf" "$CORPUS/generated/password.pdf"

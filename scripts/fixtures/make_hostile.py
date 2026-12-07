@@ -1,4 +1,4 @@
-"""Writes the hostile PDFs the safety tests use into corpus/hostile/.
+"""Writes the hostile PDFs the safety tests use into the directory given as its argument.
 
 hang.pdf      A one-page document whose page is a function-based shading (type 1) with a
               PostScript calculator function of about a million operators. pdfium evaluates
@@ -73,7 +73,7 @@ def membomb(path: pathlib.Path) -> None:
 
 
 def main() -> None:
-    out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "corpus/hostile")
+    out = pathlib.Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     hang(out / "hang.pdf")
     membomb(out / "membomb.pdf")

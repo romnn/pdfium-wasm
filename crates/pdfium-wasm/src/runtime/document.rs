@@ -1,0 +1,603 @@
+//! One document in its own instance, and the host state behind it.
+
+use super::{CancelToken, Error, Limits, Sandbox, Ticker};
+use std::sync::Arc;
+use std::time::Instant;
+use wasmtime::{Memory, Store, TypedFunc, UpdateDeadline};
+
+/// The shim's codes for a failed call; see `shim/pdfium_wasm.cc`.
+const PW_ERR_PAGE: i32 = -2;
+const PW_ERR_TEXT_TOO_LONG: i32 = -4;
+const PW_ERR_ALLOC: i32 = -5;
+
+/// pdfium's `FPDF_ERR_PASSWORD`.
+const FPDF_ERR_PASSWORD: u32 = 4;
+
+/// What the host keeps for one instance.
+pub(super) struct State {
+    limiter: Limiter,
+    pub(super) started: Instant,
+    /// `None` when the timeout is too long to have one.
+    deadline: Option<Instant>,
+    cancel: CancelToken,
+    /// Set when the document was cancelled or ran past its deadline, and which.
+    interrupted: Option<Interrupt>,
+    /// What the module wrote to stdout and stderr.
+    pub(super) output: Vec<u8>,
+    pub(super) fallback_font: Option<Arc<[u8]>>,
+}
+
+impl State {
+    /// Whether the document is cancelled or past its deadline; records which.
+    fn check_interrupt(&mut self) -> bool {
+        if self.interrupted.is_none() {
+            if self.cancel.is_cancelled() {
+                self.interrupted = Some(Interrupt::Cancelled);
+            } else if self
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+            {
+                self.interrupted = Some(Interrupt::Timeout);
+            }
+        }
+        self.interrupted.is_some()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Interrupt {
+    Timeout,
+    Cancelled,
+}
+
+/// Traps on memory growth past the cap, or growth the system refuses, and remembers that it did.
+///
+/// Trapping stops pdfium at the allocation, rather than letting it carry on with a null pointer
+/// and return a page it rendered only in part.
+struct Limiter {
+    cap: usize,
+    exceeded: bool,
+}
+
+impl wasmtime::ResourceLimiter for Limiter {
+    fn memory_growing(
+        &mut self,
+        _: usize,
+        desired: usize,
+        _: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        if desired > self.cap {
+            self.exceeded = true;
+            wasmtime::bail!(
+                "memory would grow to {desired} bytes, past the cap of {}",
+                self.cap
+            );
+        }
+        Ok(true)
+    }
+
+    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.exceeded = true;
+        Err(error)
+    }
+
+    // The module's table has a fixed size, so it never grows.
+    fn table_growing(&mut self, _: usize, _: usize, _: Option<usize>) -> wasmtime::Result<bool> {
+        Ok(true)
+    }
+}
+
+/// The module's exports.
+#[derive(Clone)]
+struct Exports {
+    memory: Memory,
+    malloc: TypedFunc<u32, u32>,
+    free: TypedFunc<u32, ()>,
+    open: TypedFunc<(u32, u32), i32>,
+    last_error: TypedFunc<(), i32>,
+    page_count: TypedFunc<i32, i32>,
+    is_encrypted: TypedFunc<i32, i32>,
+    page_size: TypedFunc<(i32, i32, u32), i32>,
+    page_text: TypedFunc<(i32, i32, i32, u32), i32>,
+    render: TypedFunc<(i32, i32, i32, i32, u32), i32>,
+    bitmap_destroy: TypedFunc<i32, ()>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only the unit tests trap on purpose")
+    )]
+    test_trap: TypedFunc<(), ()>,
+}
+
+/// A page's size in points (1/72 inch), after its rotation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageSize {
+    /// The width in points.
+    pub width_pts: f32,
+    /// The height in points.
+    pub height_pts: f32,
+}
+
+/// A rendered page: `width` x `height` RGBA pixels, rows top to bottom.
+#[derive(Clone)]
+pub struct RenderedPage {
+    /// The width in pixels.
+    pub width: u32,
+    /// The height in pixels.
+    pub height: u32,
+    /// The pixels, four bytes each, `width * 4` bytes a row.
+    pub rgba: Vec<u8>,
+    /// The page's size in points, which the pixel size was scaled from.
+    pub size: PageSize,
+}
+
+impl std::fmt::Debug for RenderedPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RenderedPage")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One open PDF in its own instance.
+///
+/// Calls run on the caller's thread; open one document per thread to read documents in
+/// parallel.
+pub struct Document {
+    store: Store<State>,
+    exports: Exports,
+    handle: i32,
+    /// Eight bytes in linear memory for out-parameters.
+    scratch: u32,
+    poisoned: bool,
+    #[expect(
+        dead_code,
+        reason = "keeps the epoch advancing while the document can run code"
+    )]
+    ticker: Arc<Ticker>,
+}
+
+impl Document {
+    /// Instantiates the module, initializes pdfium and opens `bytes` in it.
+    pub(super) fn open(sandbox: &Sandbox, bytes: &[u8], limits: Limits) -> Result<Self, Error> {
+        let cap = limits.memory_bytes;
+        let len = u32::try_from(bytes.len())
+            .ok()
+            .filter(|len| usize::try_from(*len).is_ok_and(|len| len < cap))
+            .ok_or(Error::MemoryLimit { cap })?;
+        let mut document = Self::instantiate(sandbox, limits)?;
+        let opened = document.call(|store, f| {
+            let buffer = f.malloc.call(&mut *store, len)?;
+            if buffer == 0 {
+                return Err(out_of_memory(store));
+            }
+            f.memory
+                .write(&mut *store, usize::try_from(buffer)?, bytes)?;
+            // The shim takes ownership of the buffer, and frees it if pdfium cannot open it.
+            match f.open.call(&mut *store, (buffer, len))? {
+                0 => Ok(Err(f.last_error.call(&mut *store, ())?.cast_unsigned())),
+                handle => Ok(Ok(handle)),
+            }
+        })?;
+        document.handle = opened.map_err(|code| match code {
+            FPDF_ERR_PASSWORD => Error::Password,
+            code => Error::Open { code },
+        })?;
+        Ok(document)
+    }
+
+    /// Instantiates the module and initializes pdfium, with no document open yet.
+    fn instantiate(sandbox: &Sandbox, limits: Limits) -> Result<Self, Error> {
+        let pre = &sandbox.pre;
+        let now = Instant::now();
+        let cap = limits.memory_bytes;
+        let mut store = Store::new(
+            pre.module().engine(),
+            State {
+                limiter: Limiter {
+                    cap,
+                    exceeded: false,
+                },
+                started: now,
+                deadline: now.checked_add(limits.timeout),
+                cancel: limits.cancel,
+                interrupted: None,
+                output: Vec::new(),
+                fallback_font: sandbox.fallback_font.clone(),
+            },
+        );
+        store.limiter(|state| &mut state.limiter);
+        store.set_epoch_deadline(1);
+        store.epoch_deadline_callback(|mut hook| {
+            Ok(if hook.data_mut().check_interrupt() {
+                UpdateDeadline::Interrupt
+            } else {
+                UpdateDeadline::Continue(1)
+            })
+        });
+
+        let instance = match pre.instantiate(&mut store) {
+            Ok(instance) => instance,
+            // The initial memory alone is over the cap.
+            Err(_) if store.data().limiter.exceeded => return Err(Error::MemoryLimit { cap }),
+            Err(err) => return Err(runtime(&err)),
+        };
+        let exports = Exports {
+            memory: instance
+                .get_memory(&mut store, "memory")
+                .ok_or_else(|| Error::Runtime {
+                    message: "the module exports no memory".into(),
+                })?,
+            malloc: typed(&instance, &mut store, "malloc")?,
+            free: typed(&instance, &mut store, "free")?,
+            open: typed(&instance, &mut store, "pw_open")?,
+            last_error: typed(&instance, &mut store, "pw_last_error")?,
+            page_count: typed(&instance, &mut store, "pw_page_count")?,
+            is_encrypted: typed(&instance, &mut store, "pw_is_encrypted")?,
+            page_size: typed(&instance, &mut store, "pw_page_size")?,
+            page_text: typed(&instance, &mut store, "pw_page_text")?,
+            render: typed(&instance, &mut store, "pw_render")?,
+            bitmap_destroy: typed(&instance, &mut store, "pw_bitmap_destroy")?,
+            test_trap: typed(&instance, &mut store, "pw_test_trap")?,
+        };
+        let initialize: TypedFunc<(), ()> = typed(&instance, &mut store, "_initialize")?;
+        let init: TypedFunc<(), ()> = typed(&instance, &mut store, "pw_init")?;
+        let mut document = Self {
+            store,
+            exports,
+            handle: 0,
+            scratch: 0,
+            poisoned: false,
+            ticker: Arc::clone(&sandbox.ticker),
+        };
+        document.scratch = document.call(|store, f| {
+            initialize.call(&mut *store, ())?;
+            init.call(&mut *store, ())?;
+            match f.malloc.call(&mut *store, 8)? {
+                0 => Err(out_of_memory(store)),
+                scratch => Ok(scratch),
+            }
+        })?;
+        Ok(document)
+    }
+
+    /// Runs `f` on the instance and turns a trap into the [`Error`] that caused it.
+    /// A trap, a deadline, a cancellation or a failed allocation poisons the document.
+    ///
+    /// The epoch callback interrupts running code only at ticks, so the deadline and the cancel
+    /// token are also checked before the call starts and before its result is returned.
+    fn call<R>(
+        &mut self,
+        f: impl FnOnce(&mut Store<State>, &Exports) -> wasmtime::Result<R>,
+    ) -> Result<R, Error> {
+        if self.poisoned {
+            return Err(Error::Poisoned);
+        }
+        let exports = self.exports.clone();
+        let result = if self.store.data_mut().check_interrupt() {
+            Err(wasmtime::format_err!("interrupted before the call"))
+        } else {
+            f(&mut self.store, &exports)
+        };
+        let result = if self.store.data_mut().check_interrupt() {
+            Err(wasmtime::format_err!("interrupted after the call"))
+        } else {
+            result
+        };
+        let state = self.store.data();
+        let error = match (result, state.interrupted, state.limiter.exceeded) {
+            (Ok(value), _, false) => return Ok(value),
+            (_, Some(Interrupt::Timeout), _) => Error::Timeout,
+            (_, Some(Interrupt::Cancelled), _) => Error::Cancelled,
+            (_, None, true) => Error::MemoryLimit {
+                cap: state.limiter.cap,
+            },
+            (Err(err), None, false) => match err.downcast_ref::<wasmtime::Trap>() {
+                Some(trap) => Error::Crashed { trap: *trap },
+                None => runtime(&err),
+            },
+        };
+        self.poisoned = true;
+        Err(error)
+    }
+
+    /// The number of pages.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] that leaves the document unusable, such as a deadline.
+    pub fn page_count(&mut self) -> Result<u32, Error> {
+        let handle = self.handle;
+        let count = self.call(|store, f| f.page_count.call(store, handle))?;
+        Ok(u32::try_from(count).unwrap_or(0))
+    }
+
+    /// Whether the document has an encryption dictionary, even one with an empty user password
+    /// that opens without asking.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] that leaves the document unusable, such as a deadline.
+    pub fn is_encrypted(&mut self) -> Result<bool, Error> {
+        let handle = self.handle;
+        Ok(self.call(|store, f| f.is_encrypted.call(store, handle))? != 0)
+    }
+
+    /// The page's size, read without parsing the page's content.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Page`] when the page does not exist.
+    pub fn page_size(&mut self, page: u32) -> Result<PageSize, Error> {
+        let (handle, scratch) = (self.handle, self.scratch);
+        let index = page_index(page)?;
+        let result = self.call(|store, f| {
+            let code = f.page_size.call(&mut *store, (handle, index, scratch))?;
+            let mut bytes = [0u8; 8];
+            f.memory
+                .read(&*store, usize::try_from(scratch)?, &mut bytes)?;
+            Ok((code, bytes))
+        })?;
+        match result {
+            (0, [w0, w1, w2, w3, h0, h1, h2, h3]) => Ok(PageSize {
+                width_pts: f32::from_le_bytes([w0, w1, w2, w3]),
+                height_pts: f32::from_le_bytes([h0, h1, h2, h3]),
+            }),
+            _ => Err(Error::Page { page }),
+        }
+    }
+
+    /// The page's text inside its bounding box.
+    ///
+    /// The page's characters are counted before its text is read, so a page with more than
+    /// `max_chars` fails without the host allocating its text.
+    /// Pass [`usize::MAX`] for no limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Page`] when the page does not exist, [`Error::TextTooLong`] when it has
+    /// more than `max_chars` characters, and [`Error::Text`] when pdfium cannot read it.
+    pub fn page_text(&mut self, page: u32, max_chars: usize) -> Result<String, Error> {
+        let (handle, scratch) = (self.handle, self.scratch);
+        let index = page_index(page)?;
+        let limit = i32::try_from(max_chars).unwrap_or(i32::MAX);
+        let text = self.call(|store, f| {
+            match f
+                .page_text
+                .call(&mut *store, (handle, index, limit, scratch))?
+            {
+                0 => {}
+                PW_ERR_ALLOC => return Err(out_of_memory(store)),
+                code => return Ok(Err(code)),
+            }
+            let [buffer, units] = read_pair(store, &f.memory, scratch)?;
+            // pdfium writes each character as at most two UTF-16 units, plus at most one
+            // separator before it, so more units than that means more characters than allowed.
+            if usize::try_from(units)? > max_chars.saturating_mul(4).saturating_add(2) {
+                f.free.call(&mut *store, buffer)?;
+                return Ok(Err(PW_ERR_TEXT_TOO_LONG));
+            }
+            let bytes = copy_out(
+                store,
+                &f.memory,
+                buffer,
+                usize::try_from(units)?.saturating_mul(2),
+            )?;
+            f.free.call(&mut *store, buffer)?;
+            let text = decode_text(&bytes)?;
+            if text.chars().count() > max_chars {
+                return Ok(Err(PW_ERR_TEXT_TOO_LONG));
+            }
+            Ok(Ok(text))
+        })?;
+        match text {
+            Ok(text) => Ok(text),
+            Err(PW_ERR_PAGE) => Err(Error::Page { page }),
+            Err(PW_ERR_TEXT_TOO_LONG) => Err(Error::TextTooLong { page, max_chars }),
+            Err(_) => Err(Error::Text { page }),
+        }
+    }
+
+    /// Renders the page to RGBA on white, with its annotations and form fields, at `dpi`,
+    /// scaled down to fit `max_edge` pixels on its longer side.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Page`] when the page does not exist, and [`Error::RenderSize`] when its
+    /// size cannot be rendered: zero, not finite, or over 16 384 pixels on a side.
+    pub fn render_page(
+        &mut self,
+        page: u32,
+        dpi: u16,
+        max_edge: u32,
+    ) -> Result<RenderedPage, Error> {
+        let size = self.page_size(page)?;
+        let PixelSize { width, height } =
+            render_dimensions(size, dpi, max_edge).ok_or(Error::RenderSize { page })?;
+        let (handle, scratch) = (self.handle, self.scratch);
+        let index = page_index(page)?;
+        let rgba = self.call(|store, f| {
+            match f
+                .render
+                .call(&mut *store, (handle, index, width, height, scratch))?
+            {
+                0 => {}
+                PW_ERR_ALLOC => return Err(out_of_memory(store)),
+                code => return Ok(Err(code)),
+            }
+            let [bitmap, pixels] = read_pair(store, &f.memory, scratch)?;
+            let len = usize::try_from(width)? * usize::try_from(height)? * 4;
+            let rgba = copy_out(store, &f.memory, pixels, len)?;
+            f.bitmap_destroy.call(&mut *store, bitmap.cast_signed())?;
+            Ok(Ok(rgba))
+        })?;
+        match rgba {
+            Ok(rgba) => Ok(RenderedPage {
+                width: width.cast_unsigned(),
+                height: height.cast_unsigned(),
+                rgba,
+                size,
+            }),
+            Err(PW_ERR_PAGE) => Err(Error::Page { page }),
+            Err(_) => Err(Error::RenderSize { page }),
+        }
+    }
+
+    /// The instance's linear memory in bytes.
+    /// It never shrinks, so this is its peak.
+    #[must_use]
+    pub fn memory_bytes(&self) -> usize {
+        self.exports.memory.data_size(&self.store)
+    }
+
+    /// What pdfium wrote to stdout and stderr, at most 16 KiB.
+    #[must_use]
+    pub fn output(&self) -> &[u8] {
+        &self.store.data().output
+    }
+}
+
+/// Records an allocation pdfium could not make, so that [`Document::call`] reports it as the
+/// memory limit and poisons the document.
+fn out_of_memory(store: &mut Store<State>) -> wasmtime::Error {
+    store.data_mut().limiter.exceeded = true;
+    wasmtime::format_err!("pdfium could not allocate memory")
+}
+
+/// Copies `len` bytes at the guest pointer `at` out of linear memory.
+/// The span comes from the module, so it is checked against linear memory before the host
+/// allocates anything, which keeps host allocations within the memory cap.
+fn copy_out(
+    store: &Store<State>,
+    memory: &Memory,
+    at: u32,
+    len: usize,
+) -> wasmtime::Result<Vec<u8>> {
+    let start = usize::try_from(at)?;
+    let span = start
+        .checked_add(len)
+        .and_then(|end| memory.data(store).get(start..end))
+        .ok_or_else(|| wasmtime::format_err!("the module returned a span outside its memory"))?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(span.len())?;
+    bytes.extend_from_slice(span);
+    Ok(bytes)
+}
+
+/// pdfium's UTF-16LE text as a string, with trailing NULs dropped, allocating fallibly.
+/// As in pdfium-render, text with an unpaired surrogate reads as empty.
+fn decode_text(bytes: &[u8]) -> wasmtime::Result<String> {
+    let mut text = String::new();
+    // A UTF-16 unit becomes at most three bytes of UTF-8.
+    text.try_reserve_exact(bytes.len() / 2 * 3)?;
+    let (units, _) = bytes.as_chunks::<2>();
+    for decoded in char::decode_utf16(units.iter().map(|unit| u16::from_le_bytes(*unit))) {
+        let Ok(c) = decoded else {
+            return Ok(String::new());
+        };
+        text.push(c);
+    }
+    text.truncate(text.trim_end_matches('\0').len());
+    Ok(text)
+}
+
+/// The two `u32` out-parameters the shim writes at `at`.
+fn read_pair(store: &Store<State>, memory: &Memory, at: u32) -> wasmtime::Result<[u32; 2]> {
+    let mut bytes = [0u8; 8];
+    memory.read(store, usize::try_from(at)?, &mut bytes)?;
+    let [a0, a1, a2, a3, b0, b1, b2, b3] = bytes;
+    Ok([
+        u32::from_le_bytes([a0, a1, a2, a3]),
+        u32::from_le_bytes([b0, b1, b2, b3]),
+    ])
+}
+
+fn typed<P, R>(
+    instance: &wasmtime::Instance,
+    store: &mut Store<State>,
+    name: &str,
+) -> Result<TypedFunc<P, R>, Error>
+where
+    P: wasmtime::WasmParams,
+    R: wasmtime::WasmResults,
+{
+    instance
+        .get_typed_func(store, name)
+        .map_err(|err| Error::Runtime {
+            message: format!("export {name}: {err:#}"),
+        })
+}
+
+fn page_index(page: u32) -> Result<i32, Error> {
+    i32::try_from(page).map_err(|_| Error::Page { page })
+}
+
+fn runtime(err: &wasmtime::Error) -> Error {
+    Error::Runtime {
+        message: format!("{err:#}"),
+    }
+}
+
+/// A render's size in pixels, as the shim takes it.
+struct PixelSize {
+    width: i32,
+    height: i32,
+}
+
+/// The pixel size a page renders at: `dpi`, scaled down to fit `max_edge`.
+/// This is pdfium-embed's arithmetic, so both render the same pixels.
+fn render_dimensions(size: PageSize, dpi: u16, max_edge: u32) -> Option<PixelSize> {
+    let PageSize {
+        width_pts,
+        height_pts,
+    } = size;
+    if !width_pts.is_finite() || !height_pts.is_finite() || width_pts <= 0.0 || height_pts <= 0.0 {
+        return None;
+    }
+    if dpi == 0 || max_edge == 0 {
+        return None;
+    }
+    let width = f64::from(width_pts) * f64::from(dpi) / 72.0;
+    let height = f64::from(height_pts) * f64::from(dpi) / 72.0;
+    let maximum = f64::from(max_edge).min(f64::from(i32::MAX));
+    let scale = (maximum / width.max(height)).min(1.0);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "rounded and clamped to the i32 range"
+    )]
+    let pixels = |edge: f64| (edge * scale).round().clamp(1.0, maximum) as i32;
+    Some(PixelSize {
+        width: pixels(width),
+        height: pixels(height),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Document;
+    use crate::{Error, Limits, Sandbox};
+    use color_eyre::eyre;
+
+    /// `pw_test_trap` executes `unreachable`, as a failed CHECK in pdfium does; the trap fails
+    /// that instance alone.
+    #[test]
+    fn a_trap_inside_pdfium_fails_alone() -> eyre::Result<()> {
+        let sandbox = Sandbox::new()?;
+        let mut document = Document::instantiate(&sandbox, Limits::default())?;
+        let result = document.call(|store, f| f.test_trap.call(store, ()));
+        assert!(
+            matches!(
+                result,
+                Err(Error::Crashed {
+                    trap: wasmtime::Trap::UnreachableCodeReached
+                })
+            ),
+            "{result:?}"
+        );
+        assert!(matches!(document.call(|_, _| Ok(())), Err(Error::Poisoned)));
+        let mut next = Document::instantiate(&sandbox, Limits::default())?;
+        assert!(next.call(|_, _| Ok(())).is_ok());
+        Ok(())
+    }
+}
