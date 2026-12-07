@@ -12,9 +12,7 @@ __pycache__/
 /crates/pdfium-wasm/module.new/
 /crates/pdfium-wasm/module.old/
 
-# The benchmark corpus, which corpus/fetch.sh downloads, and its render diffs.
-/corpus/public/
-/corpus/pdfium-testing/
-/results/raw/diffs*/
+# The benchmark corpus, which corpus/fetch.sh downloads.
+/corpus/*/
 
 /REPORT.private.md

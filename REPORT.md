@@ -2,6 +2,9 @@
 
 pdfium builds as one WASI module and runs in wasmtime without JavaScript.
 
+The measurements below, and the tools that took them, are in [commit 0383860](https://github.com/romnn/pdfium-wasm/tree/03838604a465380fd48fd9023a469af923d9b112).
+The benchmarks now run in CI; see the `bench` workflow.
+
 Each document runs in its own instance:
 
 - A memory cap, a deadline, cancellation from another thread and a crash inside pdfium each fail
@@ -215,8 +218,8 @@ In a service, either one holds pdfium-embed's mutex for its whole duration.
 ### Per page
 
 The per-page times come from the criterion bench
-[`crates/bench/benches/pages.rs`](crates/bench/benches/pages.rs).
-[`scripts/bench-pages.sh`](scripts/bench-pages.sh) runs it 5 times as baselines and keeps the
+[`crates/bench/benches/pages.rs`](https://github.com/romnn/pdfium-wasm/blob/03838604a465380fd48fd9023a469af923d9b112/crates/bench/benches/pages.rs).
+[`scripts/bench-pages.sh`](https://github.com/romnn/pdfium-wasm/blob/03838604a465380fd48fd9023a469af923d9b112/scripts/bench-pages.sh) runs it 5 times as baselines and keeps the
 estimates in `results/raw/criterion/`.
 
 Settings are cr's: 144 DPI within a 2048-pixel edge, and 100 000 characters a page.
@@ -493,12 +496,9 @@ For a request with one render, that is milliseconds to tens of milliseconds.
 | `shim/pdfium_wasm.cc` | the C ABI |
 | `crates/pdfium-wasm` | the crate; tests in `tests/smoke.rs` and `tests/safety.rs` |
 | `scripts/make-fixtures.sh`, `scripts/fixtures/` | the tests' PDFs, in `crates/pdfium-wasm/tests/fixtures/` |
-| `crates/bench/benches/pages.rs`, `scripts/bench-pages.sh` | the criterion bench, per page |
-| `crates/bench` | `bench memory`, `startup`, `compare`, `parallel`, `native-render`; size probes in `examples/` |
-| `corpus/fetch.sh` | public PDFs (SHA-256 in `SHA256SUMS.public`) and pdfium test files, for the benches |
-| `results/raw/` | every measurement; `scripts/summarize.py` prints the tables |
+| `crates/bench`, `scripts/bench.py`, `.github/workflows/bench.yaml` | the benchmarks CI records |
+| `corpus/fetch.sh` | the public PDFs the benchmarks read (SHA-256 in `SHA256SUMS.public`) |
 
 `build/`, `target/` and the corpus are ignored.
 The bench crate takes pdfium-embed from its GitHub repository at a pinned commit.
-One test fixture needs the host's DejaVu Sans 2.37, and the cropped ESO file in the corpus is
-checked only through the original's SHA-256.
+One test fixture needs the host's DejaVu Sans 2.37.
