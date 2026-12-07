@@ -43,6 +43,6 @@ jobs:
                   install: false
                   cache: true
                   env: false
-            - run: mise install task emsdk
+            - run: mise install task asdf:mise-plugins/mise-emsdk
             - name: Rebuild the module and compare
               run: task check:module

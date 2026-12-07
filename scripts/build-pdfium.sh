@@ -19,7 +19,7 @@ SIMD_FLAGS=()
 [ -n "${SIMD:-}" ] && SIMD_FLAGS=(-msimd128)
 . "$ROOT/scripts/pins.sh"
 # mise.toml pins Emscripten; `mise install` puts it here.
-EMSDK="$(mise where emsdk)"
+EMSDK="$(mise where asdf:mise-plugins/mise-emsdk)"
 EMSCRIPTEN="$EMSDK/upstream/emscripten"
 export EM_CONFIG="$EMSDK/.emscripten"
 export PATH="$BUILD/depot_tools:$EMSCRIPTEN:$EMSDK/upstream/bin:$PATH"

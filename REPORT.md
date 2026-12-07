@@ -34,7 +34,7 @@ pdfium-binaries' chromium/7881 release was built from it, and pdfium-embed embed
 FreeType, libjpeg-turbo, zlib, OpenJPEG, lcms2, ICU and abseil are pdfium's bundled copies at
 that revision.
 
-After `mise install emsdk`, [`scripts/build-pdfium.sh`](scripts/build-pdfium.sh) runs everything
+After `mise install asdf:mise-plugins/mise-emsdk`, [`scripts/build-pdfium.sh`](scripts/build-pdfium.sh) runs everything
 from an empty directory:
 
 - depot_tools and `gclient sync`, in the minimal configuration;

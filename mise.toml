@@ -19,7 +19,9 @@ zig = "latest"
 # Building the module (scripts/build-pdfium.sh) and the test fixtures (scripts/make-fixtures.sh).
 # Pinned by version, which decides the module's bytes: a rebuild with this one is byte-identical to
 # crates/pdfium-wasm/module/pdfium.wasm, as the module workflow checks.
-emsdk = "7.0.3"
+# The registry's vfox plugin would lock a checksum of emsdk's moving main branch, which fails every
+# install after emsdk's next commit; this asdf plugin locks only the version.
+"asdf:mise-plugins/mise-emsdk" = "7.0.3"
 # Encrypts the password fixtures.
 "aqua:qpdf/qpdf" = "latest"
 
