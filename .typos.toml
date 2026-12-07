@@ -4,6 +4,7 @@ extend-exclude = [
   # Third-party license texts, which ship verbatim.
   "crates/pdfium-wasm/module/licenses/**",
   "crates/pdfium-wasm/tests/fixtures/*.LICENSE.txt",
+  "crates/pdfium-wasm/tests/fixtures/*.NOTICE.txt",
 ]
 
 [default]

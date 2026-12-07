@@ -16,6 +16,7 @@ uv run --no-project --with fonttools pyftsubset \
   /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf \
   --text="日本語のテキスト、埋め込みなし" --output-file="$OUT/droid-sans-fallback-subset.ttf"
 cp /usr/share/doc/fonts-droid-fallback/copyright "$OUT/droid-sans-fallback-subset.LICENSE.txt"
+zcat /usr/share/doc/fonts-droid-fallback/NOTICE.gz > "$OUT/droid-sans-fallback-subset.NOTICE.txt"
 # Encrypted documents, one that needs a user password and one that opens without; qpdf
 # encrypts with a fresh ID on every run.
 qpdf --encrypt user owner 256 -- "$OUT/text.pdf" "$OUT/password.pdf"
