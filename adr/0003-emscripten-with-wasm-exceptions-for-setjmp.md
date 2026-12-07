@@ -27,4 +27,4 @@ ICU and abseil, which pdfium links, use `std::mutex`, which wasi-sdk's single-th
 ## References
 
 - `patches/wasm-config.gn`, `scripts/build-pdfium.sh`
-- [REPORT.md](../REPORT.md), "The FreeType crash" and "Why not wasi-sdk"
+- [The spike's report](https://github.com/romnn/pdfium-wasm/blob/03838604a465380fd48fd9023a469af923d9b112/REPORT.md), "The FreeType crash" and "Why not wasi-sdk"

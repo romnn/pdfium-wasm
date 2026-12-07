@@ -4,7 +4,8 @@
 
 <p align="center">
     <a href="#install">Install</a> · <a href="#example">Example</a> ·
-    <a href="#limits">Limits</a> · <a href="#configuration">Configuration</a>
+    <a href="#limits">Limits</a> · <a href="#performance">Performance</a> ·
+    <a href="#configuration">Configuration</a>
 </p>
 
 <p align="center">
@@ -27,15 +28,15 @@ Good for:
 
 - **Untrusted input in a long-running process.** The module imports no file system, network or
   environment, so a pdfium bug stays inside its instance.
-- **Many documents at once.** Documents share no lock: rendering one page per request on 16
-  threads served 139 pages a second, against 26 for native pdfium behind its process-wide mutex.
+- **Many documents at once.** Documents share no lock, so threads work on different documents at
+  the same time, where native pdfium runs one call at a time behind a process-wide lock.
 
 Not for:
 
 - **Editing, filling forms or saving PDFs.** It opens, extracts text and renders; use
   [pdfium-render](https://crates.io/crates/pdfium-render) for the rest of pdfium's API.
-- **The lowest latency on one document.** A page takes 1.0–2.9× native pdfium's time to render
-  (median 1.3×) and 1.2–2.1× to extract text (median 1.7×).
+- **The lowest latency on one document.** A request takes longer than with native pdfium, as
+  [Performance](#performance) shows.
 - **JavaScript or XFA forms.** The module is built without V8 and XFA.
 
 ## Install
@@ -45,10 +46,9 @@ cargo add pdfium-wasm
 ```
 
 The crate holds the module, so there is nothing else to download, build or ship.
-The first `Sandbox` a machine creates compiles the 3.8 MB module to native code, which takes
-0.6 s on 48 cores and 2.7 s on one.
-wasmtime's cache keeps the result, in `~/.cache/wasmtime` on Linux, so later processes load it in
-about 30 ms.
+The first `Sandbox` a machine creates compiles the 3.8 MB module to native code.
+wasmtime's cache keeps the result, in `~/.cache/wasmtime` on Linux, so later processes only load
+it; [Performance](#performance) shows how long both take.
 
 For another WebAssembly runtime, pick one:
 
@@ -113,6 +113,20 @@ That document then refuses every later call with `Error::Poisoned`; the process 
 document carry on.
 A missing page or a page with too much text fails only that call.
 
+## Performance
+
+Each request opens a PDF from memory, reads the text of or renders its pages at 144 DPI, and
+closes it, in a process that has already started its engine.
+Native is pdfium-binaries' build of the same pdfium revision, through
+[pdfium-embed](https://github.com/romnn/pdfium-embed).
+
+<!-- bench:start -->
+<!-- bench:end -->
+
+`task bench:readme` regenerates this table.
+CI records every commit's instruction counts, memory and times on the
+[benchmark dashboard](https://romnn.github.io/pdfium-wasm/).
+
 ## Configuration
 
 `Sandbox::builder()` changes the defaults, including wasmtime's own settings:
@@ -142,16 +156,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The crate ships a prebuilt `pdfium.wasm`; rebuilding it is needed only to change pdfium.
 
 ```bash
-scripts/build-pdfium.sh
+task build:module
 ```
 
-- **What it does:** fetches pdfium and Emscripten at pinned revisions, builds the module, and
-  copies it with the licenses of everything linked into it to `crates/pdfium-wasm/module/`.
+- **What it does:** fetches pdfium at a pinned revision, builds the module with the Emscripten
+  that `mise.toml` pins, and copies it with the licenses of everything linked into it to
+  `crates/pdfium-wasm/module/`.
 - **What it costs:** about 6 GB of disk and 8 minutes from an empty directory, mostly downloads.
-- **What it gives:** the same bytes every time; two builds from scratch were byte-identical.
-
-[REPORT.md](https://github.com/romnn/pdfium-wasm/blob/main/REPORT.md) records how the module is built and how it was measured against native
-pdfium for speed, safety and output.
+- **What it gives:** the same bytes every time; CI rebuilds the module and fails when it differs
+  from the committed one.
 
 ## License
 

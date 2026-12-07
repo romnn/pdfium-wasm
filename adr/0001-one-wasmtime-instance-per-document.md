@@ -49,4 +49,4 @@ interruption came.
 ## References
 
 - `crates/pdfium-wasm/src/runtime/` and `tests/safety.rs`
-- [REPORT.md](../REPORT.md), "Wasm or a worker process"
+- [The spike's report](https://github.com/romnn/pdfium-wasm/blob/03838604a465380fd48fd9023a469af923d9b112/REPORT.md), "Wasm or a worker process"

@@ -97,29 +97,35 @@ fn main() -> eyre::Result<()> {
 
 /// Serves `request` once untimed and `repeat` times timed, and prints what they took and made.
 ///
-/// For wasm, the output also counts the module loads served from wasmtime's cache, since a
-/// compile in the process would dwarf the request in a time or memory measurement.
+/// The output includes how long the engine took to start: native pdfium extracting and loading
+/// its library, or wasm loading the compiled module.
+/// For wasm, it also counts the module loads served from wasmtime's cache, since a compile in the
+/// process would dwarf the request in a time or memory measurement.
 fn serve(engine: Engine, request: &Request<'_>, repeat: u32) -> eyre::Result<()> {
-    let (served, batch, cache_hits) = match engine {
+    let started = Instant::now();
+    let (served, setup, batch, cache_hits) = match engine {
         Engine::Native => {
             let pdfium = pdfium_embed::Pdfium::instance()?;
+            let setup = started.elapsed();
             let serve_once = || serve_native(pdfium, request);
             let first = serve_once()?;
             let (served, batch) = measured_requests(repeat, first, serve_once)?;
-            (served, batch, None)
+            (served, setup, batch, None)
         }
         Engine::Wasm => {
             let cache = Cache::from_file(None).map_err(|err| eyre::eyre!("{err:?}"))?;
             let sandbox = Sandbox::builder().cache(Some(cache.clone())).build()?;
+            let setup = started.elapsed();
             let serve_once = || serve_wasm(&sandbox, request);
             let first = serve_once()?;
             let (served, batch) = measured_requests(repeat, first, serve_once)?;
-            (served, batch, Some(cache.cache_hits()))
+            (served, setup, batch, Some(cache.cache_hits()))
         }
     };
     println!(
         "{}",
         json!({
+            "setup_ms": ms(setup),
             "batch_ms": ms(batch),
             "output": served.output,
             "guest_bytes": served.guest_bytes,
