@@ -8,6 +8,7 @@ on:
         paths: &inputs
             - .github/workflows/module.yaml
             - crates/pdfium-wasm/module/**
+            - mise.lock
             - mise.toml
             - patches/**
             - scripts/build-pdfium.sh
@@ -15,9 +16,11 @@ on:
             - scripts/fetch-pdfium.sh
             - scripts/pins.sh
             - shim/**
+            - taskfile.yaml
     pull_request:
         types: [opened, synchronize, reopened]
         paths: *inputs
+    workflow_call: {}
 
 concurrency:
     group: module-${{ github.event.pull_request.number || github.run_id }}

@@ -12,7 +12,7 @@
 use color_eyre::eyre;
 use criterion::{Criterion, criterion_group, criterion_main};
 use pdfium_wasm::{Limits, Sandbox};
-use std::hint::black_box;
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -81,59 +81,91 @@ fn pages(c: &mut Criterion) {
     }
 }
 
-/// Each timed loop reads pages that were read once with `?` before it, so it never times a
-/// failure; it hands what it read to `black_box` instead of checking it.
+/// The first error a timed call returned; a benchmark that saw one fails the run, so that no
+/// measurement silently times a failure.
+#[derive(Default)]
+struct Failure(RefCell<Option<String>>);
+
+impl Failure {
+    /// Hands `result` back to criterion, remembering an error.
+    fn check<T, E: std::fmt::Display>(&self, result: Result<T, E>) -> Option<T> {
+        result
+            .map_err(|err| {
+                self.0.borrow_mut().get_or_insert_with(|| err.to_string());
+            })
+            .ok()
+    }
+
+    fn into_result(self, benchmark: &str) -> eyre::Result<()> {
+        match self.0.into_inner() {
+            None => Ok(()),
+            Some(err) => eyre::bail!("{benchmark}: {err}"),
+        }
+    }
+}
+
 fn measure(c: &mut Criterion) -> eyre::Result<()> {
     let sandbox = Sandbox::new()?;
     let pdfium = pdfium_embed::Pdfium::instance()?;
     for path in docs() {
         let bytes = std::fs::read(&path)?;
         let pages = sample(pdfium.num_pages(&bytes)?);
-        let mut group = c.benchmark_group(path.file_stem().unwrap_or_default().to_string_lossy());
+        let stem = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let mut group = c.benchmark_group(&stem);
 
         pdfium.with_document(&bytes, |document| {
-            for &page in &pages {
-                document.page_text_limited(page, MAX_PAGE_CHARS)?;
-                document.render_page(page, DPI, MAX_EDGE)?;
-            }
+            let failure = Failure::default();
             let mut next = pages.iter().copied().cycle();
             group.bench_function("text/native", |b| {
                 b.iter(|| {
-                    black_box(document.page_text_limited(next.next().unwrap_or(0), MAX_PAGE_CHARS))
+                    failure
+                        .check(document.page_text_limited(next.next().unwrap_or(0), MAX_PAGE_CHARS))
                 });
             });
+            failure.into_result(&format!("{stem}/text/native"))?;
+            let failure = Failure::default();
             let mut next = pages.iter().copied().cycle();
             group.bench_function("render/native", |b| {
-                b.iter(|| black_box(document.render_page(next.next().unwrap_or(0), DPI, MAX_EDGE)));
+                b.iter(|| {
+                    failure.check(document.render_page(next.next().unwrap_or(0), DPI, MAX_EDGE))
+                });
             });
-            Ok::<_, pdfium_embed::DocumentError>(())
+            failure.into_result(&format!("{stem}/render/native"))
         })?;
 
         let mut document = sandbox.open(&bytes, limits())?;
-        for &page in &pages {
-            document.page_text(page, MAX_PAGE_CHARS)?;
-            document.render_page(page, DPI, MAX_EDGE)?;
-        }
+        let failure = Failure::default();
         let mut next = pages.iter().copied().cycle();
         group.bench_function("text/wasm", |b| {
-            b.iter(|| black_box(document.page_text(next.next().unwrap_or(0), MAX_PAGE_CHARS)));
+            b.iter(|| failure.check(document.page_text(next.next().unwrap_or(0), MAX_PAGE_CHARS)));
         });
+        failure.into_result(&format!("{stem}/text/wasm"))?;
+        let failure = Failure::default();
         let mut next = pages.iter().copied().cycle();
         group.bench_function("render/wasm", |b| {
-            b.iter(|| black_box(document.render_page(next.next().unwrap_or(0), DPI, MAX_EDGE)));
+            b.iter(|| failure.check(document.render_page(next.next().unwrap_or(0), DPI, MAX_EDGE)));
         });
+        failure.into_result(&format!("{stem}/render/wasm"))?;
         drop(document);
 
+        let failure = Failure::default();
         group.bench_function("open/native", |b| {
             b.iter(|| {
-                black_box(pdfium.with_document(&bytes, |document| {
+                failure.check(pdfium.with_document(&bytes, |document| {
                     Ok::<_, pdfium_embed::DocumentError>(document.num_pages())
                 }))
             });
         });
+        failure.into_result(&format!("{stem}/open/native"))?;
+        let failure = Failure::default();
         group.bench_function("open/wasm", |b| {
-            b.iter(|| black_box(sandbox.open(&bytes, limits())));
+            b.iter(|| failure.check(sandbox.open(&bytes, limits())));
         });
+        failure.into_result(&format!("{stem}/open/wasm"))?;
         group.finish();
     }
     Ok(())

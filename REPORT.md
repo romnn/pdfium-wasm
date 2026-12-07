@@ -34,7 +34,8 @@ pdfium-binaries' chromium/7881 release was built from it, and pdfium-embed embed
 FreeType, libjpeg-turbo, zlib, OpenJPEG, lcms2, ICU and abseil are pdfium's bundled copies at
 that revision.
 
-[`scripts/build-pdfium.sh`](scripts/build-pdfium.sh) runs everything from an empty directory:
+After `mise install emsdk`, [`scripts/build-pdfium.sh`](scripts/build-pdfium.sh) runs everything
+from an empty directory:
 
 - depot_tools and `gclient sync`, in the minimal configuration;
 - Emscripten, which `mise install` provides at the version `mise.toml` pins;
@@ -466,7 +467,8 @@ It needs no `dlopen`, so pdfium could also serve the static Linux build that #19
 
 Before it ships:
 
-- Add CI that builds the module and runs the comparison.
+- Run the comparison (`bench compare`) in CI; the `module` workflow already rebuilds the module
+  and checks its bytes.
 
 If a wasmtime escape is in cr's threat model, run the sandbox inside a worker instead of choosing
 between them.

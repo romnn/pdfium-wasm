@@ -17,8 +17,8 @@ zig = "latest"
 "github:rust-cross/cargo-zigbuild" = "latest"
 
 # Building the module (scripts/build-pdfium.sh) and the test fixtures (scripts/make-fixtures.sh).
-# The Emscripten version decides the module's bytes: a rebuild with this one is byte-identical to
-# crates/pdfium-wasm/module/pdfium.wasm.
+# Pinned by version, which decides the module's bytes: a rebuild with this one is byte-identical to
+# crates/pdfium-wasm/module/pdfium.wasm, as the module workflow checks.
 emsdk = "7.0.3"
 # Encrypts the password fixtures.
 "aqua:qpdf/qpdf" = "latest"

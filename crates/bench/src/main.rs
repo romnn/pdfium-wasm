@@ -26,7 +26,6 @@ const RENDER_PAGES: u32 = 20;
 const USAGE: &str = "usage: bench memory|startup|compare|parallel|native-render ...";
 
 fn main() -> eyre::Result<()> {
-    color_eyre::install()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |index: usize| args.get(index).ok_or_eyre(USAGE);
     match args.first().map(String::as_str) {
@@ -239,6 +238,7 @@ fn startup(out: &Path, runs: u32) -> eyre::Result<()> {
 ///
 /// The order of the three rotates with `round`, so none always runs first.
 fn parallel(threads: usize, pdf: &str, round: usize) -> eyre::Result<()> {
+    eyre::ensure!(threads > 0, "parallel needs at least one thread");
     let bytes = std::fs::read(pdf)?;
     let sandbox = sandbox()?;
     let pdfium = pdfium_embed::Pdfium::instance()?;
@@ -318,45 +318,23 @@ fn compare(out: &Path, diffs: &Path, pdfs: &[String]) -> eyre::Result<()> {
         let bytes = std::fs::read(pdf)?;
         let doc = name(pdf);
         let mut wasm = sandbox.open(&bytes, wasm_limits())?;
-        let pages = wasm.page_count()?;
-        let compared = pdfium.with_document(&bytes, |native| {
-            Ok::<_, pdfium_embed::DocumentError>(compare_document(
-                &mut CompareContext {
-                    out: &mut out,
-                    diffs,
-                    doc: &doc,
-                    pages,
-                },
-                native,
-                &mut wasm,
-            ))
+        pdfium.with_document(&bytes, |native| {
+            compare_document(&mut out, diffs, &doc, native, &mut wasm)
         })?;
-        compared?;
         eprintln!("compared {doc}");
     }
     Ok(())
 }
 
-/// Where one document's comparison writes.
-struct CompareContext<'a> {
-    out: &'a mut std::fs::File,
-    diffs: &'a Path,
-    doc: &'a str,
-    pages: u32,
-}
-
+/// Compares one document's text and renders, opened natively and in wasm.
 fn compare_document(
-    context: &mut CompareContext<'_>,
+    out: &mut std::fs::File,
+    diffs: &Path,
+    doc: &str,
     native: &pdfium_embed::Document<'_>,
     wasm: &mut pdfium_wasm::Document,
 ) -> eyre::Result<()> {
-    let CompareContext {
-        out,
-        diffs,
-        doc,
-        pages,
-    } = context;
-    let (doc, pages) = (*doc, *pages);
+    let pages = wasm.page_count()?;
     eyre::ensure!(native.num_pages() == pages, "{doc}: page counts differ");
     eyre::ensure!(
         native.is_encrypted() == wasm.is_encrypted()?,
@@ -383,13 +361,16 @@ fn compare_document(
             "wasm_error": wasm_text.as_ref().err(),
         });
         if !same && let Some(line) = line.as_object_mut() {
-            let other = |text: &Result<String, String>| text.as_deref().unwrap_or("").to_owned();
+            let (native_str, wasm_str) = (
+                native_text.as_deref().unwrap_or(""),
+                wasm_text.as_deref().unwrap_or(""),
+            );
             line.insert(
                 "native".into(),
                 json!(
                     native_text
                         .as_ref()
-                        .map(|text| first_difference(text, &other(&wasm_text)))
+                        .map(|text| first_difference(text, wasm_str))
                         .ok()
                 ),
             );
@@ -398,7 +379,7 @@ fn compare_document(
                 json!(
                     wasm_text
                         .as_ref()
-                        .map(|text| first_difference(text, &other(&native_text)))
+                        .map(|text| first_difference(text, native_str))
                         .ok()
                 ),
             );

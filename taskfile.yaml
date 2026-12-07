@@ -130,6 +130,9 @@ tasks:
 
     check:module:
         desc: "rebuild pdfium.wasm and fail when it differs from the committed module"
+        # The SIMD variant builds elsewhere and would leave the committed module unchecked.
+        env:
+            SIMD: ""
         cmds:
             - scripts/build-pdfium.sh
             # Untracked files count too, such as the notice of a newly linked library.

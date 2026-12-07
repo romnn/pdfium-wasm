@@ -16,8 +16,8 @@ build machine's CPU features, and would need the `unsafe` `Module::deserialize`.
   Without the default `runtime` feature, that is all the crate contains.
 - `scripts/build-pdfium.sh` rebuilds it from the revisions in `scripts/pins.sh` and the Emscripten
   version in `mise.toml`, and the result is byte-identical.
-  The `module` workflow rebuilds it whenever an input changes and fails if the bytes or notices
-  differ, so the committed module always matches its sources.
+  The `module` workflow rebuilds it on every pull request that changes an input, and on every
+  release tag before anything is published, and fails if the bytes or notices differ.
 - With `runtime`, `Sandbox` compiles the module with Cranelift on all cores, for the CPU it runs
   on, and wasmtime's cache keeps the result in the user's cache directory.
   `SandboxBuilder::cache` moves or disables the cache.

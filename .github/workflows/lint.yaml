@@ -3,6 +3,7 @@ name: lint
 on:
     push:
         branches: [main]
+    workflow_call: {}
     pull_request:
         types: [opened, synchronize, reopened]
 
