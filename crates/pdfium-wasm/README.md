@@ -28,15 +28,16 @@ Good for:
 
 - **Untrusted input in a long-running process.** The module imports no file system, network or
   environment, so a pdfium bug stays inside its instance.
-- **Many documents at once.** Documents share no lock, so threads work on different documents at
-  the same time, where native pdfium runs one call at a time behind a process-wide lock.
+- **Many documents at once.** Documents share no lock, so threads serve different documents at
+  the same time, where [pdfium-embed](https://github.com/romnn/pdfium-embed), for one, holds a
+  process-wide lock around each native document.
 
 Not for:
 
 - **Editing, filling forms or saving PDFs.** It opens, extracts text and renders; use
   [pdfium-render](https://crates.io/crates/pdfium-render) for the rest of pdfium's API.
-- **The lowest latency on one document.** A request takes longer than with native pdfium, as
-  [Performance](#performance) shows.
+- **The lowest latency on one document.** Every request [Performance](#performance) measures took
+  longer than with native pdfium.
 - **JavaScript or XFA forms.** The module is built without V8 and XFA.
 
 ## Install
@@ -46,9 +47,9 @@ cargo add pdfium-wasm
 ```
 
 The crate holds the module, so there is nothing else to download, build or ship.
-The first `Sandbox` a machine creates compiles the 3.8 MB module to native code.
-wasmtime's cache keeps the result, in `~/.cache/wasmtime` on Linux, so later processes only load
-it; [Performance](#performance) shows how long both take.
+A `Sandbox` compiles the 3.8 MB module to native code when wasmtime's cache, in
+`~/.cache/wasmtime` on Linux, holds no copy for this module and wasmtime version.
+Every later process only loads it; [Performance](#performance) shows how long both take.
 
 For another WebAssembly runtime, pick one:
 
@@ -124,7 +125,7 @@ Native is pdfium-binaries' build of the same pdfium revision, through
 <!-- bench:end -->
 
 `task bench:readme` regenerates this table.
-CI records every commit's instruction counts, memory and times on the
+CI records instruction counts, memory and times for each push to `main` on the
 [benchmark dashboard](https://romnn.github.io/pdfium-wasm/).
 
 ## Configuration
@@ -153,9 +154,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Building the module
 
-The crate ships a prebuilt `pdfium.wasm`; rebuilding it is needed only to change pdfium.
+The crate ships a prebuilt `pdfium.wasm`, rebuilt only when pdfium's revision, the patches or
+the C shim change.
+It needs the Emscripten that [`mise.toml`](https://github.com/romnn/pdfium-wasm/blob/main/mise.toml)
+pins:
 
 ```bash
+mise install
 task build:module
 ```
 

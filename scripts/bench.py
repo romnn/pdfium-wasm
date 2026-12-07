@@ -59,9 +59,14 @@ class Case:
     pages: str
     # Requests per timed batch, so each batch takes about a second natively.
     repeat: int
-    # What the README's table calls the request, and the document as a link.
-    label: str
+    # The document as a link, for the README's table.
     link: str
+
+    def label(self) -> str:
+        """The request as the README's table names it, from what the case does."""
+        count = len(self.pages.split(","))
+        work = "text of" if self.operation == "text" else "render of"
+        return f"{self.link}: {work} {count} page{'s' if count > 1 else ''}"
 
 
 FIXTURE = "crates/pdfium-wasm/tests/fixtures/text.pdf"
@@ -70,16 +75,14 @@ ARXIV_LINK = '<a href="https://arxiv.org/abs/1706.03762v7">arXiv paper</a>'
 SCAN_LINK = '<a href="https://ntrs.nasa.gov/citations/19930091059">NACA scan</a>'
 CASES = [
     # A three-page text document, the fixed cost of a request.
-    Case("fixture", FIXTURE, "text", "0,1,2", 50, "Text of 3 pages", FIXTURE_LINK),
-    Case("fixture", FIXTURE, "render", "0", 20, "Render 1 page", FIXTURE_LINK),
+    Case("fixture", FIXTURE, "text", "0,1,2", 50, FIXTURE_LINK),
+    Case("fixture", FIXTURE, "render", "0", 20, FIXTURE_LINK),
     # A typeset paper with embedded fonts and vector figures.
-    Case("arxiv", "corpus/public/text-arxiv-attention.pdf", "text", "0,1,2,3,4", 20,
-         "Text of 5 pages", ARXIV_LINK),
-    Case("arxiv", "corpus/public/text-arxiv-attention.pdf", "render", "2", 10,
-         "Render a figure", ARXIV_LINK),
+    Case("arxiv", "corpus/public/text-arxiv-attention.pdf", "text", "0,1,2,3,4", 20, ARXIV_LINK),
+    # Its third page holds the model's architecture figure.
+    Case("arxiv", "corpus/public/text-arxiv-attention.pdf", "render", "2", 10, ARXIV_LINK),
     # A scanned report, whose pages are images to decode.
-    Case("scan", "corpus/public/scan-naca-tr1135.pdf", "render", "0", 10, "Render 1 page",
-         SCAN_LINK),
+    Case("scan", "corpus/public/scan-naca-tr1135.pdf", "render", "0", 10, SCAN_LINK),
 ]
 ENGINES = ("native", "wasm")
 
@@ -198,28 +201,27 @@ def readme_table(wall: dict, rss: dict, setup: dict, compile_ms: float, caption:
     for case in CASES:
         native = statistics.median(wall[case, "native"])
         wasm = statistics.median(wall[case, "wasm"])
-        rows.append([case.label, case.link, readable(native), readable(wasm),
+        rows.append([case.label(), readable(native), readable(wasm),
                      f"{wasm / native:.1f}×",
                      f"{statistics.median(rss[case, 'native']) / MIB:.0f}",
                      f"{statistics.median(rss[case, 'wasm']) / MIB:.0f}"])
     native = statistics.median(setup["native"])
     wasm = statistics.median(setup["wasm"])
-    rows.append(["Start the engine", "", readable(native), readable(wasm),
+    rows.append(["Start the engine, wasm from its cache", readable(native), readable(wasm),
                  f"{wasm / native:.1f}×", "", ""])
     lines = [
         '<div align="center">',
         "",
         "<table>",
-        '  <tr><th rowspan="2">Request</th><th rowspan="2">Document</th>'
+        '  <tr><th rowspan="2">Request</th>'
         '<th colspan="3">Wall time, ms</th><th colspan="2">Peak RSS, MiB</th></tr>',
         "  <tr><th>Native</th><th>Wasm</th><th>×</th><th>Native</th><th>Wasm</th></tr>",
     ]
     for row in rows:
-        cells = [f"<td>{cell}</td>" for cell in row[:2]]
-        cells += [f'<td align="right">{cell}</td>' for cell in row[2:]]
+        cells = [f"<td>{row[0]}</td>"] + [f'<td align="right">{cell}</td>' for cell in row[1:]]
         lines.append("  <tr>" + "".join(cells) + "</tr>")
-    lines += ["</table>", "", "</div>", "", f"<sub>{caption} Compiling the module without a cache took "
-              f"{compile_ms / 1000:.1f} s.</sub>"]
+    lines += ["</table>", "", "</div>", "", f"<sub>{caption} Starting a sandbox with wasmtime's "
+              f"cache disabled, which compiles the module, took {compile_ms / 1000:.1f} s.</sub>"]
     return "\n".join(lines)
 
 
@@ -243,6 +245,8 @@ def main() -> None:
                         "(default: the one on PATH; an empty value or none found measures only times and RSS)")
     parser.add_argument("--rounds", type=int, default=10, help="timed batches per case and engine")
     args = parser.parse_args()
+    if not args.json and not args.readme:
+        parser.error("name --json, --readme or both, or the results go nowhere")
 
     missing = [case.path for case in CASES if not (ROOT / case.path).exists()]
     if missing:
@@ -335,7 +339,7 @@ def main() -> None:
         commit = version(["git", "-C", str(ROOT), "describe", "--always", "--dirty"])
         caption = (f"Median wall time per request over {args.rounds} batches, and median peak RSS "
                    f"of the process serving a batch, on {html.escape(cpu_name)} with a 1-minute "
-                   f"load average of {load:.1f}, built with {rustc} at commit {commit} on "
+                   f"load average of {load:.1f}, run at commit {commit} with {rustc} on "
                    f"{datetime.date.today().isoformat()}.")
         write_readme(args.readme, readme_table(wall, rss, setup, compile_ms, caption))
 
