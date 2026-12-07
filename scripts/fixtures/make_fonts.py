@@ -1,4 +1,5 @@
-"""Writes corpus/generated/fonts-nonembedded.pdf: three lines in fonts the file does not embed.
+"""Writes fonts-nonembedded.pdf, three lines in fonts the file does not embed, into the directory
+given as its argument.
 
 Line 1, Helvetica: a standard font, which pdfium always draws from the fonts compiled into it.
 Line 2, DejaVuSans: native pdfium on Linux looks the name up among the system's fonts and
@@ -15,7 +16,7 @@ from make_hostile import stream, write_pdf  # noqa: E402
 
 
 def main() -> None:
-    out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "corpus/generated")
+    out = pathlib.Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     japanese = "日本語のテキスト、埋め込みなし".encode("utf-16-be").hex().upper().encode()
     content = (

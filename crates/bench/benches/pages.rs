@@ -6,7 +6,7 @@
 //! document, which stays open, as a request reading a document page by page has it.
 //! `open` loads the document; in wasm it also instantiates the module and copies the file in.
 //!
-//! The documents come from corpus/fetch.sh.
+//! The documents come from corpus/fetch.sh, and one from the crate's test fixtures.
 //! `PDFIUM_BENCH_DOCS`, a comma-separated list of file names, narrows them.
 
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -27,7 +27,7 @@ const DOCS: &[&str] = &[
     "public/fonts-unicode-hiragana.pdf",
     "public/scan-naca-tr1135.pdf",
     "public/image-eso-ar2021-p1-30.pdf",
-    "generated/fonts-nonembedded.pdf",
+    "../crates/pdfium-wasm/tests/fixtures/fonts-nonembedded.pdf",
     "pdfium-testing/jpx_lzw.pdf",
     "pdfium-testing/bug_631912.pdf",
     "pdfium-testing/bug_1919.pdf",
@@ -42,7 +42,8 @@ fn docs() -> Vec<PathBuf> {
         .map(|doc| corpus.join(doc))
         .filter(|path| {
             let name = path.file_name().unwrap().to_string_lossy();
-            only.as_ref().is_none_or(|only| only.split(',').any(|wanted| wanted == name))
+            only.as_ref()
+                .is_none_or(|only| only.split(',').any(|wanted| wanted == name))
         })
         .collect()
 }
@@ -55,7 +56,11 @@ fn sample(count: u32) -> Vec<u32> {
 
 /// A wasm document that stays open for a whole benchmark.
 fn limits() -> Limits {
-    Limits { memory_bytes: 2 << 30, timeout: Duration::from_secs(3600), ..Limits::default() }
+    Limits {
+        memory_bytes: 2 << 30,
+        timeout: Duration::from_secs(3600),
+        ..Limits::default()
+    }
 }
 
 fn pages(c: &mut Criterion) {
@@ -71,11 +76,19 @@ fn pages(c: &mut Criterion) {
             .with_document(&bytes, |document| {
                 let mut next = pages.iter().cycle();
                 group.bench_function("text/native", |b| {
-                    b.iter(|| document.page_text_limited(*next.next().unwrap(), MAX_PAGE_CHARS).unwrap());
+                    b.iter(|| {
+                        document
+                            .page_text_limited(*next.next().unwrap(), MAX_PAGE_CHARS)
+                            .unwrap()
+                    });
                 });
                 let mut next = pages.iter().cycle();
                 group.bench_function("render/native", |b| {
-                    b.iter(|| document.render_page(*next.next().unwrap(), DPI, MAX_EDGE).unwrap());
+                    b.iter(|| {
+                        document
+                            .render_page(*next.next().unwrap(), DPI, MAX_EDGE)
+                            .unwrap()
+                    });
                 });
                 Ok::<_, pdfium_embed::DocumentError>(())
             })
@@ -84,22 +97,34 @@ fn pages(c: &mut Criterion) {
         let mut document = sandbox.open(&bytes, limits()).unwrap();
         let mut next = pages.iter().cycle();
         group.bench_function("text/wasm", |b| {
-            b.iter(|| document.page_text(*next.next().unwrap(), MAX_PAGE_CHARS).unwrap());
+            b.iter(|| {
+                document
+                    .page_text(*next.next().unwrap(), MAX_PAGE_CHARS)
+                    .unwrap()
+            });
         });
         let mut next = pages.iter().cycle();
         group.bench_function("render/wasm", |b| {
-            b.iter(|| document.render_page(*next.next().unwrap(), DPI, MAX_EDGE).unwrap());
+            b.iter(|| {
+                document
+                    .render_page(*next.next().unwrap(), DPI, MAX_EDGE)
+                    .unwrap()
+            });
         });
         drop(document);
 
         group.bench_function("open/native", |b| {
             b.iter(|| {
                 pdfium
-                    .with_document(&bytes, |document| Ok::<_, pdfium_embed::DocumentError>(document.num_pages()))
+                    .with_document(&bytes, |document| {
+                        Ok::<_, pdfium_embed::DocumentError>(document.num_pages())
+                    })
                     .unwrap()
             });
         });
-        group.bench_function("open/wasm", |b| b.iter(|| sandbox.open(&bytes, limits()).unwrap()));
+        group.bench_function("open/wasm", |b| {
+            b.iter(|| sandbox.open(&bytes, limits()).unwrap())
+        });
         group.finish();
     }
 }

@@ -3,7 +3,7 @@ name = "bench"
 description = "Speed and output comparison of pdfium-wasm against native pdfium (pdfium-embed)"
 version.workspace = true
 edition.workspace = true
-publish.workspace = true
+publish = false
 
 [dependencies]
 pdfium-wasm = { path = "../pdfium-wasm" }

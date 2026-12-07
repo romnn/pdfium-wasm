@@ -88,7 +88,7 @@ The reported crash in `tt_face_build_cmaps` was most likely setjmp/longjmp.
 FreeType's cmap validator leaves through `ft_longjmp`, and libjpeg-turbo's fatal errors do too.
 Under WASI without exception handling, a longjmp cannot work.
 
-With wasm exceptions, both paths recover. `corpus/make_malformed.py` builds two fixtures:
+With wasm exceptions, both paths recover. `scripts/fixtures/make_malformed.py` builds two fixtures:
 
 - a font whose format 4 cmap the validator rejects (the host's FreeType keeps 3 of its 5
   charmaps);
@@ -183,19 +183,22 @@ module.
 
 ## 3. Safety
 
-All 15 tests pass (`cargo test --release -p pdfium-wasm`). These are the safety tests:
+All 18 tests pass (`cargo test -p pdfium-wasm`), with fixtures committed in
+`crates/pdfium-wasm/tests/fixtures/`. These are the safety tests:
 
 | Test | Hostile input | Result |
 |---|---|---|
-| `a_call_over_the_memory_cap_fails_alone` | `membomb.pdf`: 16 M line segments, 288 MB of content stream from a 700 KB file | `MemoryLimit` at the 256 MiB cap, document poisoned; the paper then reads correctly in the same sandbox |
+| `a_call_over_the_memory_cap_fails_alone` | `membomb.pdf`: 16 M line segments, 288 MB of content stream from a 700 KB file | `MemoryLimit` at the 256 MiB cap, document poisoned; a plain document then reads correctly in the same sandbox |
 | `a_cap_below_the_initial_memory_fails_at_open` | cap 8 MiB, below the module's 16 MiB | `MemoryLimit` at open |
-| `a_call_past_its_deadline_fails_alone` | `hang.pdf`: a function shading whose PostScript function has a million operators | `Timeout` within 200 ms of the 300 ms deadline; next document fine |
-| `a_document_keeps_its_deadline_after_its_sandbox_is_dropped` | `hang.pdf`, rendered after its `Sandbox` is dropped | `Timeout` |
-| `another_thread_cancels_a_running_call` | `hang.pdf`, cancelled from another thread after 100 ms | `Cancelled` less than 100 ms after the cancel |
+| `a_call_past_its_deadline_fails_alone` | `hang.pdf`: a function shading whose PostScript function has a million operators | `Timeout` while the render runs in pdfium, within 2 s of the 1 s deadline; next document fine |
+| `a_document_keeps_its_deadline_after_its_sandbox_is_dropped` | `hang.pdf`, rendered after its `Sandbox` is dropped | `Timeout` while the render runs |
+| `another_thread_cancels_a_running_call` | `hang.pdf`, cancelled from another thread 500 ms into the render | `Cancelled` within 2 s of the cancel, while the render runs |
 | `a_cancelled_document_refuses_even_a_quick_call` | `page_count` after cancelling | `Cancelled`, document poisoned |
-| `a_trap_inside_pdfium_fails_alone` | `pw_test_trap`, the `unreachable` a pdfium CHECK failure executes | `Crashed`, naming the trap; next document fine |
-| `a_hung_document_stops_at_its_deadline_without_a_document` | `pw_test_spin`, an infinite loop | `Timeout` |
-| `hostile_documents_do_not_hold_up_others` | 4 × hang + 4 × membomb + 4 readers of the paper (3 full passes each), all concurrent, one sandbox, no lock | readers all done in under 1 s, while the hostile ones still ran; hostile ones end at their 4 s deadline as 4 × `Timeout` + 4 × `MemoryLimit` |
+| `a_trap_inside_pdfium_fails_alone` (unit test) | `pw_test_trap`, the `unreachable` a pdfium CHECK failure executes | `Crashed` with that trap, document poisoned; next document fine |
+| `hostile_documents_do_not_hold_up_others` | 2 × hang and 2 × membomb rendering, then 4 readers, all concurrent in one sandbox | every reader done before either hung document stops at its 10 s deadline; `Timeout` for each hang, `MemoryLimit` for each membomb |
+
+A test of an interruption also checks that the render had grown the instance's memory, so the
+interruption came while pdfium ran rather than from the check before a call.
 
 The smoke tests add the password, unlimited-text, encryption, fallback-font and longjmp cases.
 
@@ -269,14 +272,17 @@ Notes on the method:
 
 | Measure | Median (range) over 5 fresh processes |
 |---|---|
-| Load the precompiled module (Engine, `Module::deserialize`, link) | 14.94 ms (7.49–21.40) |
-| Instantiate per request (instance, libc init, `FPDF_InitLibrary`), median of 200 per process | 0.03 ms (0.03–0.03) |
-| Drop an instance | 0.01 ms (0.01–0.02) |
-| First instantiation in a process | 1.3–2.1 ms |
-| Native pdfium-embed first use (extract the library, dlopen, init) | 9.90 ms (6.30–15.28) |
+| Compile the module into an empty cache, on all 48 cores | 564 ms (534–930) |
+| Load the module from that cache (Engine, `Module::new`, link) | 29.7 ms (25.3–38.7) |
+| Open the 3-page test fixture (instance, libc init, `FPDF_InitLibrary`, open), median of 200 per process | 0.04 ms (0.03–0.05) |
+| Drop a document | 0.01 ms (0.01–0.02) |
+| Native pdfium-embed first use (extract the library, dlopen, init) | 6.6 ms (5.0–11.4) |
 | Module size, wasm | 3.60 MiB |
-| Module size, precompiled (`.cwasm`, embedded with `include_bytes!`) | 9.79 MiB |
+| Module size, compiled to native code | 9.79 MiB |
 
+These are release builds, at a load average of 30–33.
+Compiling happens once per machine and wasmtime version, since wasmtime's cache keeps the result;
+on one core it takes 2.7 s.
 Loading happens once per process.
 Instantiation is cheap because wasmtime maps the module's initial memory copy-on-write, and
 pages are paid as pdfium touches them.
@@ -313,14 +319,12 @@ Stripped release binaries of a program that only opens a PDF and counts its page
 | Program | Size |
 |---|---|
 | With pdfium-embed (embeds the 7.3 MiB `libpdfium.so`) | 10.2 MiB |
-| With pdfium-wasm (wasmtime runtime without Cranelift, plus the 9.8 MiB `.cwasm`) | 11.3 MiB |
+| With pdfium-wasm (wasmtime with Cranelift and its cache, plus the 3.6 MiB module) | 16.7 MiB |
 
-The dependency tree is 60 crates against 49.
-Cranelift is only a build dependency.
-build.rs precompiles the module in about 4 s, and building wasmtime and Cranelift once adds about
-2.5 minutes to a clean build.
-`build-override` is set to opt-level 3, because unoptimized Cranelift takes over a minute to
-compile the module.
+The binary carries Cranelift, so that it compiles the module for the CPU it runs on.
+Building wasmtime and Cranelift once adds about 2.5 minutes to a clean build.
+Debug builds optimize Cranelift (`[profile.dev.package]` in `Cargo.toml`), because unoptimized it
+takes over a minute to compile the module.
 
 ### SIMD128
 
@@ -375,7 +379,7 @@ On `fonts-nonembedded.pdf`, 8 104 pixels differed, all on its Japanese line; see
 `results/raw/diffs/`.
 The extracted text is identical, because it comes from the CMap, not the font.
 
-`Sandbox::with_fallback_font(bytes)` makes the wasm build draw that text.
+`SandboxBuilder::fallback_font(bytes)` makes the wasm build draw that text.
 With `DroidSansFallbackFull.ttf` the line renders, in that typeface rather than the Mincho serif
 native picked, so 10 664 pixels still differ.
 TrueType collections (`.ttc`, such as Noto CJK) need more of pdfium's font contract than the shim
@@ -425,26 +429,18 @@ That keeps the capability-free guest and adds the OS boundary, at the cost of th
   - Emscripten 7.0.3's emsdk ships a binaryen one version newer than it expects, and warns.
   - The pins hold it still.
 - **wasmtime as a dependency.**
-  - It is about 2 MiB of runtime, 11 extra crates, and Cranelift at build time.
-  - It releases monthly with breaking API changes and occasional security advisories. 51.0.1 is
-    already out with Cranelift fixes for crafted modules; this host runs only its own module, so
-    those do not apply.
-  - The `.cwasm` is valid only for the exact wasmtime version and engine settings that built it.
+  - With Cranelift, which compiles the module where it runs, it is most of the 6.5 MiB a
+    binary grows by over pdfium-embed.
+  - It releases monthly with breaking API changes, and patch releases carry security fixes.
+    The crate requires `51.0.0` with Cargo's default caret, so applications pick up 51.x patches;
+    a new major is a breaking release of this crate, since `pdfium_wasm::wasmtime` re-exports it.
   - Exceptions need wasmtime's `gc` feature; wasmtime 51 enables them by default, but the
     support is recent.
-- **Unsafe deserialization.**
-  - `Module::deserialize` is `unsafe`, because a `.cwasm` is native code that wasmtime trusts.
-  - Here it comes from `include_bytes!` of build.rs's own output, so it is exactly as trusted as
-    the binary around it.
-  - Never load one from a path or a cache that something else can write.
-- **CPU features and targets.**
-  - build.rs compiles for Cargo's target when it differs from the host.
-    Cranelift is built for the host's architecture only, so each target architecture needs a
-    builder of that architecture, or wasmtime's `all-arch` feature on the build dependency.
-  - For the host, it compiles with the build machine's CPU features, and wasmtime refuses the
-    module on a CPU without them. That is a clean error at `Sandbox::new()`.
-  - Before distributing binaries, set a baseline ISA in `engine_config()` and measure what it
-    costs.
+- **The compile cache.**
+  - wasmtime's cache holds native code that it loads without checking, keyed by a hash of the
+    module and the engine settings.
+  - A cache directory that something else can write could hand the process its own code, so it
+    must be as private as the binary; `SandboxBuilder::cache` moves or disables it.
 - **Memory.** wasm32 caps an instance at 4 GiB, and peak memory per document was 16–224 MiB here.
 - **Not measured:**
   - aarch64, macOS and Windows hosts;
@@ -470,7 +466,6 @@ It needs no `dlopen`, so pdfium could also serve the static Linux build that #19
 
 Before it ships:
 
-- Set a baseline ISA and build the `.cwasm` per release target.
 - Add CI that builds the module and runs the comparison.
 
 If a wasmtime escape is in cr's threat model, run the sandbox inside a worker instead of choosing
@@ -491,16 +486,17 @@ For a request with one render, that is milliseconds to tens of milliseconds.
 
 | Path | What |
 |---|---|
-| `scripts/pins.sh`, `scripts/fetch-pdfium.sh`, `scripts/build-pdfium.sh` | the build, from scratch |
+| `scripts/pins.sh`, `scripts/fetch-pdfium.sh`, `scripts/build-pdfium.sh` | the build, from scratch, into `crates/pdfium-wasm/module/` |
 | `patches/` | the patches above |
 | `shim/pdfium_wasm.cc` | the C ABI |
-| `crates/pdfium-wasm` | the host crate; tests in `tests/smoke.rs` and `tests/safety.rs` |
+| `crates/pdfium-wasm` | the crate; tests in `tests/smoke.rs` and `tests/safety.rs` |
+| `scripts/make-fixtures.sh`, `scripts/fixtures/` | the tests' PDFs, in `crates/pdfium-wasm/tests/fixtures/` |
 | `crates/bench/benches/pages.rs`, `scripts/bench-pages.sh` | the criterion bench, per page |
 | `crates/bench` | `bench memory`, `startup`, `compare`, `parallel`, `native-render`; size probes in `examples/` |
-| `corpus/fetch.sh` | public PDFs (SHA-256 in `SHA256SUMS.public`), pdfium test files, generated PDFs |
+| `corpus/fetch.sh` | public PDFs (SHA-256 in `SHA256SUMS.public`) and pdfium test files, for the benches |
 | `results/raw/` | every measurement; `scripts/summarize.py` prints the tables |
 
 `build/`, `target/` and the corpus are ignored.
 The bench crate takes pdfium-embed from its GitHub repository at a pinned commit.
-The corpus needs the host's DejaVu Sans 2.37 for one generated fixture, and the cropped ESO
-file is checked only through the original's SHA-256.
+One test fixture needs the host's DejaVu Sans 2.37, and the cropped ESO file in the corpus is
+checked only through the original's SHA-256.
