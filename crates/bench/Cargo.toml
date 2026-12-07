@@ -1,6 +1,6 @@
 [package]
 name = "bench"
-description = "Speed and output comparison of pdfium-wasm against native pdfium (pdfium-embed)"
+description = "Fixed requests served by pdfium-wasm and native pdfium (pdfium-embed), for scripts/bench.py"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -13,14 +13,6 @@ pdfium-wasm = { path = "../pdfium-wasm" }
 pdfium-embed = { git = "https://github.com/romnn/pdfium-embed", rev = "586f89909273008d08241f40c955ed6acfadedd6" }
 serde_json = "1"
 color-eyre.workspace = true
-png = "0.17"
-
-[dev-dependencies]
-criterion = "=0.8.2"
-
-[[bench]]
-name = "pages"
-harness = false
 
 [lints]
 workspace = true

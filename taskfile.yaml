@@ -138,6 +138,13 @@ tasks:
             - git status --short -- crates/pdfium-wasm/module
             - test -z "$(git status --porcelain -- crates/pdfium-wasm/module)"
 
+    bench:
+        desc: "measure native and wasm requests into target/bench/history.json; instructions and heap need valgrind"
+        cmds:
+            - corpus/fetch.sh
+            - cargo build --release --locked -p bench
+            - python3 scripts/bench.py --binary target/release/bench --json target/bench/history.json {{.CLI_ARGS}}
+
     fixtures:
         desc: "regenerate the test fixtures"
         cmds:
