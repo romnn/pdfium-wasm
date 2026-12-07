@@ -1,0 +1,14 @@
+# Installed as //build/config/wasm/BUILD.gn; build.patch adds it to every target of the
+# emscripten toolchain.
+config("compiler") {
+  defines = [
+    # Enables fseeko() and ftello(), which OpenJPEG needs.
+    "_POSIX_C_SOURCE=200112",
+  ]
+  # setjmp/longjmp (libjpeg's error exits, FreeType's validators) through the standardized
+  # wasm exception-handling instructions (exnref), which wasmtime runs without JavaScript.
+  cflags = [
+    "-sSUPPORT_LONGJMP=wasm",
+    "-sWASM_LEGACY_EXCEPTIONS=0",
+  ]
+}

@@ -1,0 +1,15 @@
+[package]
+name = "pdfium-wasm"
+description = "pdfium compiled to WASI, run in wasmtime with a memory cap and a deadline per document"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Runtime only: the module is compiled at build time, so Cranelift stays out of the binary.
+# `gc` carries the exception references that setjmp/longjmp compile to.
+wasmtime = { workspace = true, features = ["runtime", "std", "gc", "gc-drc"] }
+thiserror.workspace = true
+
+[build-dependencies]
+wasmtime = { workspace = true, features = ["cranelift", "std", "gc", "gc-drc", "runtime", "parallel-compilation"] }

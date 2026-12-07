@@ -1,0 +1,11 @@
+/build/
+/downloads/
+/refs/
+/target/
+/results/raw/diffs*/
+/corpus/public/
+/corpus/hostile/
+/corpus/generated/
+/corpus/pdfium-testing/
+/REPORT.private.md
+__pycache__/
