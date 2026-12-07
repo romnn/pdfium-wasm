@@ -49,7 +49,8 @@ cargo add pdfium-wasm
 The crate holds the module, so there is nothing else to download, build or ship.
 A `Sandbox` compiles the 3.8 MB module to native code when wasmtime's cache, in
 `~/.cache/wasmtime` on Linux, holds no copy for this module and wasmtime version.
-Every later process only loads it; [Performance](#performance) shows how long both take.
+A later process loads a compatible cached copy instead; [Performance](#performance) shows how
+long both take.
 
 For another WebAssembly runtime, pick one:
 
@@ -154,8 +155,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Building the module
 
-The crate ships a prebuilt `pdfium.wasm`, rebuilt only when pdfium's revision, the patches or
-the C shim change.
+The crate ships a prebuilt `pdfium.wasm`, rebuilt whenever an input of its build changes:
+pdfium's revision, the patches, the C shim, the Emscripten version or the build scripts.
 It needs the Emscripten that [`mise.toml`](https://github.com/romnn/pdfium-wasm/blob/main/mise.toml)
 pins:
 
