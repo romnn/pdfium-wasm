@@ -18,7 +18,8 @@ GN_OUT="$SRC/out/wasm${SIMD:+-simd}"
 SIMD_FLAGS=()
 [ -n "${SIMD:-}" ] && SIMD_FLAGS=(-msimd128)
 . "$ROOT/scripts/pins.sh"
-EMSDK="$BUILD/emsdk"
+# mise.toml pins Emscripten; `mise install` puts it here.
+EMSDK="$(mise where asdf:mise-plugins/mise-emsdk)"
 EMSCRIPTEN="$EMSDK/upstream/emscripten"
 export EM_CONFIG="$EMSDK/.emscripten"
 export PATH="$BUILD/depot_tools:$EMSCRIPTEN:$EMSDK/upstream/bin:$PATH"
@@ -31,13 +32,6 @@ if [ -z "${SKIP_FETCH:-}" ]; then
   "$ROOT/scripts/fetch-pdfium.sh"
 fi
 test "$(git -C "$SRC" rev-parse HEAD)" = "$PDFIUM_REV"
-
-step "emsdk $EMSDK_VERSION"
-checkout_pinned "$EMSDK" https://github.com/emscripten-core/emsdk.git "$EMSDK_REV"
-if [ ! -x "$EMSCRIPTEN/emcc" ] || ! "$EMSCRIPTEN/emcc" --version 2>/dev/null | grep -q " $EMSDK_VERSION "; then
-  "$EMSDK/emsdk" install "$EMSDK_VERSION"
-  "$EMSDK/emsdk" activate "$EMSDK_VERSION"
-fi
 
 step "patch"
 # Reset first so the patches apply to a clean tree on every run.

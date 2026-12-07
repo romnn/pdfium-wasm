@@ -1,0 +1,30 @@
+[tools]
+# Developer tools
+task = "latest"
+typos = "latest"
+actionlint = "latest"
+"github:romnn/cooldown" = { version = "latest", minimum_release_age = "0" }
+"github:romnn/bumpversion" = { version = "latest", matching = "bumpversion", minimum_release_age = "0" }
+
+# Cargo plugins
+"aqua:nextest-rs/nextest/cargo-nextest" = "latest"
+"github:romnn/cargo-feature-combinations" = { version = "latest", matching = "cargo-fc", minimum_release_age = "0" }
+"aqua:rustsec/rustsec/cargo-audit" = "latest"
+"github:est31/cargo-udeps" = "latest"
+
+# cargo-fc drives cargo-zigbuild for its non-host targets, with zig as the C toolchain
+zig = "latest"
+"github:rust-cross/cargo-zigbuild" = "latest"
+
+# Building the module (scripts/build-pdfium.sh) and the test fixtures (scripts/make-fixtures.sh).
+# Pinned by version, which decides the module's bytes: a rebuild with this one is byte-identical to
+# crates/pdfium-wasm/module/pdfium.wasm, as the module workflow checks.
+# The registry's vfox plugin would lock a checksum of emsdk's moving main branch, which fails every
+# install after emsdk's next commit; this asdf plugin locks only the version.
+"asdf:mise-plugins/mise-emsdk" = "7.0.3"
+# Encrypts the password fixtures.
+"aqua:qpdf/qpdf" = "latest"
+
+[settings]
+lockfile = true
+lockfile_platforms = ["linux-x64", "macos-arm64", "windows-x64"]

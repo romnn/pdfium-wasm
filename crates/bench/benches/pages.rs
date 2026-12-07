@@ -9,6 +9,7 @@
 //! The documents come from corpus/fetch.sh, and one from the crate's test fixtures.
 //! `PDFIUM_BENCH_DOCS`, a comma-separated list of file names, narrows them.
 
+use color_eyre::eyre;
 use criterion::{Criterion, criterion_group, criterion_main};
 use pdfium_wasm::{Limits, Sandbox};
 use std::path::PathBuf;
@@ -35,15 +36,24 @@ const DOCS: &[&str] = &[
     "pdfium-testing/annotation_stamp_with_ap.pdf",
 ];
 
+/// The documents to measure that the corpus has; a missing one is reported and skipped, so that
+/// a checkout without the corpus still runs the bench, as CI does in test mode.
 fn docs() -> Vec<PathBuf> {
     let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     let only = std::env::var("PDFIUM_BENCH_DOCS").ok();
     DOCS.iter()
         .map(|doc| corpus.join(doc))
         .filter(|path| {
-            let name = path.file_name().unwrap().to_string_lossy();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
             only.as_ref()
                 .is_none_or(|only| only.split(',').any(|wanted| wanted == name))
+        })
+        .filter(|path| {
+            let exists = path.exists();
+            if !exists {
+                eprintln!("skipped {}: run corpus/fetch.sh", path.display());
+            }
+            exists
         })
         .collect()
 }
@@ -64,69 +74,90 @@ fn limits() -> Limits {
 }
 
 fn pages(c: &mut Criterion) {
-    let sandbox = Sandbox::new().unwrap();
-    let pdfium = pdfium_embed::Pdfium::instance().unwrap();
+    if let Err(err) = measure(c) {
+        eprintln!("{err:?}");
+        std::process::exit(1);
+    }
+}
+
+/// The value of a timed call, or the end of the run on its error, before criterion can record a
+/// measurement that timed a failure.
+fn ok<T, E: std::fmt::Display>(benchmark: &str, result: Result<T, E>) -> T {
+    result.unwrap_or_else(|err| {
+        eprintln!("{benchmark}: {err}");
+        std::process::exit(1)
+    })
+}
+
+fn measure(c: &mut Criterion) -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let pdfium = pdfium_embed::Pdfium::instance()?;
     for path in docs() {
-        let bytes = std::fs::read(&path)
-            .unwrap_or_else(|err| panic!("read {}: {err}; run corpus/fetch.sh", path.display()));
-        let pages = sample(pdfium.num_pages(&bytes).unwrap());
-        let mut group = c.benchmark_group(path.file_stem().unwrap().to_string_lossy());
+        let bytes = std::fs::read(&path)?;
+        let pages = sample(pdfium.num_pages(&bytes)?);
+        let stem = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let mut group = c.benchmark_group(&stem);
 
-        pdfium
-            .with_document(&bytes, |document| {
-                let mut next = pages.iter().cycle();
-                group.bench_function("text/native", |b| {
-                    b.iter(|| {
-                        document
-                            .page_text_limited(*next.next().unwrap(), MAX_PAGE_CHARS)
-                            .unwrap()
-                    });
+        pdfium.with_document(&bytes, |document| {
+            let mut next = pages.iter().copied().cycle();
+            group.bench_function("text/native", |b| {
+                b.iter(|| {
+                    let page = next.next().unwrap_or(0);
+                    ok(&stem, document.page_text_limited(page, MAX_PAGE_CHARS))
                 });
-                let mut next = pages.iter().cycle();
-                group.bench_function("render/native", |b| {
-                    b.iter(|| {
-                        document
-                            .render_page(*next.next().unwrap(), DPI, MAX_EDGE)
-                            .unwrap()
-                    });
+            });
+            let mut next = pages.iter().copied().cycle();
+            group.bench_function("render/native", |b| {
+                b.iter(|| {
+                    ok(
+                        &stem,
+                        document.render_page(next.next().unwrap_or(0), DPI, MAX_EDGE),
+                    )
                 });
-                Ok::<_, pdfium_embed::DocumentError>(())
-            })
-            .unwrap();
+            });
+            Ok::<_, pdfium_embed::DocumentError>(())
+        })?;
 
-        let mut document = sandbox.open(&bytes, limits()).unwrap();
-        let mut next = pages.iter().cycle();
+        let mut document = sandbox.open(&bytes, limits())?;
+        let mut next = pages.iter().copied().cycle();
         group.bench_function("text/wasm", |b| {
             b.iter(|| {
-                document
-                    .page_text(*next.next().unwrap(), MAX_PAGE_CHARS)
-                    .unwrap()
+                ok(
+                    &stem,
+                    document.page_text(next.next().unwrap_or(0), MAX_PAGE_CHARS),
+                )
             });
         });
-        let mut next = pages.iter().cycle();
+        let mut next = pages.iter().copied().cycle();
         group.bench_function("render/wasm", |b| {
             b.iter(|| {
-                document
-                    .render_page(*next.next().unwrap(), DPI, MAX_EDGE)
-                    .unwrap()
+                ok(
+                    &stem,
+                    document.render_page(next.next().unwrap_or(0), DPI, MAX_EDGE),
+                )
             });
         });
         drop(document);
-
         group.bench_function("open/native", |b| {
             b.iter(|| {
-                pdfium
-                    .with_document(&bytes, |document| {
+                ok(
+                    &stem,
+                    pdfium.with_document(&bytes, |document| {
                         Ok::<_, pdfium_embed::DocumentError>(document.num_pages())
-                    })
-                    .unwrap()
+                    }),
+                )
             });
         });
         group.bench_function("open/wasm", |b| {
-            b.iter(|| sandbox.open(&bytes, limits()).unwrap())
+            b.iter(|| ok(&stem, sandbox.open(&bytes, limits())));
         });
         group.finish();
     }
+    Ok(())
 }
 
 criterion_group! {

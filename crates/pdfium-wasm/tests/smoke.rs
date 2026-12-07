@@ -122,12 +122,8 @@ fn japanese_ink(sandbox: &Sandbox) -> eyre::Result<usize> {
 /// a fallback font passed in as bytes.
 #[test]
 fn draws_cjk_text_only_with_a_fallback_font() -> eyre::Result<()> {
-    // Droid Sans Fallback, from Debian's fonts-droid-fallback.
-    let Ok(font) = std::fs::read("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf")
-    else {
-        eprintln!("skipped: no Droid Sans Fallback on this host");
-        return Ok(());
-    };
+    // Droid Sans Fallback, cut to the characters of the fixture's Japanese line.
+    let font = fixture("droid-sans-fallback-subset.ttf")?;
     assert_eq!(japanese_ink(&Sandbox::new()?)?, 0);
     assert!(japanese_ink(&Sandbox::builder().fallback_font(font).build()?)? > 1_000);
     Ok(())
