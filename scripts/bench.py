@@ -29,7 +29,8 @@ the commit in the caption, for an idle run on a fixed machine.
 
 Usage: python3 scripts/bench.py --binary target/release/bench [--json PATH] [--readme PATH]
        [--valgrind PATH] [--rounds N]
-The documents come from corpus/fetch.sh and the crate's test fixtures.
+The documents come from corpus/ (one committed, one that corpus/fetch.sh downloads) and the
+crate's test fixtures.
 """
 
 import argparse
@@ -82,7 +83,7 @@ CASES = [
     # Its third page holds the model's architecture figure.
     Case("arxiv", "corpus/public/text-arxiv-attention.pdf", "render", "2", 10, ARXIV_LINK),
     # A scanned report, whose pages are images to decode.
-    Case("scan", "corpus/public/scan-naca-tr1135.pdf", "render", "0", 10, SCAN_LINK),
+    Case("scan", "corpus/naca-tr1135-p1.pdf", "render", "0", 10, SCAN_LINK),
 ]
 ENGINES = ("native", "wasm")
 
