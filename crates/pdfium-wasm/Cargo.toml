@@ -3,6 +3,7 @@ name = "pdfium-wasm"
 description = "pdfium compiled to WebAssembly, run in wasmtime with a memory cap, a deadline and cancellation for every PDF"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -40,3 +41,6 @@ required-features = ["runtime"]
 [[test]]
 name = "smoke"
 required-features = ["runtime"]
+
+[lints]
+workspace = true

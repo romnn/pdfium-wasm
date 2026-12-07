@@ -8,6 +8,11 @@
 </p>
 
 <p align="center">
+    <a href="https://github.com/romnn/pdfium-wasm/actions/workflows/test.yaml"
+        ><img
+            alt="test status"
+            src="https://img.shields.io/github/actions/workflow/status/romnn/pdfium-wasm/test.yaml?branch=main&label=test"
+    /></a>
     <a href="https://deps.rs/repo/github/romnn/pdfium-wasm"
         ><img alt="dependency status" src="https://deps.rs/repo/github/romnn/pdfium-wasm/status.svg"
     /></a>
@@ -45,10 +50,14 @@ The first `Sandbox` a machine creates compiles the 3.8 MB module to native code,
 wasmtime's cache keeps the result, in `~/.cache/wasmtime` on Linux, so later processes load it in
 about 30 ms.
 
-For another WebAssembly runtime, the module alone is `pdfium_wasm::MODULE`, without wasmtime:
+For another WebAssembly runtime, pick one:
 
 ```bash
+# The module as `pdfium_wasm::MODULE`, without wasmtime
 cargo add pdfium-wasm --no-default-features
+
+# The module as a file, with its notices, attached to every GitHub release
+gh release download --repo romnn/pdfium-wasm --pattern 'pdfium*'
 ```
 
 The docs of [`MODULE`](https://docs.rs/pdfium-wasm/latest/pdfium_wasm/static.MODULE.html) list its

@@ -37,13 +37,13 @@ that revision.
 [`scripts/build-pdfium.sh`](scripts/build-pdfium.sh) runs everything from an empty directory:
 
 - depot_tools and `gclient sync`, in the minimal configuration;
-- emsdk;
+- Emscripten, which `mise install` provides at the version `mise.toml` pins;
 - the patches;
 - `gn gen` and `ninja pdfium`;
 - the final link with the shim.
 
-[`scripts/pins.sh`](scripts/pins.sh) pins pdfium, depot_tools and emsdk by commit, and the
-script checks the checkout against the pin before building.
+[`scripts/pins.sh`](scripts/pins.sh) pins pdfium and depot_tools by commit, and the script
+checks the checkout against the pin before building.
 Two runs from an empty directory took about 8 minutes each on this host, mostly downloads, and
 produced a module byte-identical to the one built in place.
 Recompiling all of pdfium takes about 2 minutes.

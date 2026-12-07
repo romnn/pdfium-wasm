@@ -1,11 +1,20 @@
+.DS_Store
+/target/
+/.task/
+.cooldown.lock
+__pycache__/
+
+# The pdfium build, its downloads and reference checkouts.
 /build/
 /downloads/
 /refs/
-/target/
-/results/raw/diffs*/
+# A module and its notices while scripts/build-pdfium.sh replaces them.
+/crates/pdfium-wasm/module.new/
+/crates/pdfium-wasm/module.old/
+
+# The benchmark corpus, which corpus/fetch.sh downloads, and its render diffs.
 /corpus/public/
-/corpus/hostile/
-/corpus/generated/
 /corpus/pdfium-testing/
+/results/raw/diffs*/
+
 /REPORT.private.md
-__pycache__/

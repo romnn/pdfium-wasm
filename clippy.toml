@@ -1,0 +1,13 @@
+# unwrap/expect/panic/indexing are denied in production (workspace lints) but are the
+# idiomatic failure mode in tests, so the denies apply to non-test code only.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# Proper nouns that look like code identifiers but are not; `..` keeps clippy's own list.
+doc-valid-idents = ["..", "FreeType", "OpenJPEG", "WebAssembly"]
+
+disallowed-macros = [
+  { path = "std::dbg", reason = "remove before commit" },
+]

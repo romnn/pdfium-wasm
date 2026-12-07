@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/SchemaStore/schemastore/refs/heads/master/src/schemas/json/github-workflow.json
+# Rebuilds pdfium.wasm from its pinned sources when anything that goes into it changes, and fails
+# when the result differs from the committed module or its notices.
+name: module
+on:
+    push:
+        branches: [main]
+        paths: &inputs
+            - .github/workflows/module.yaml
+            - crates/pdfium-wasm/module/**
+            - mise.toml
+            - patches/**
+            - scripts/build-pdfium.sh
+            - scripts/collect-licenses.sh
+            - scripts/fetch-pdfium.sh
+            - scripts/pins.sh
+            - shim/**
+    pull_request:
+        types: [opened, synchronize, reopened]
+        paths: *inputs
+
+concurrency:
+    group: module-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: true
+
+env:
+    MISE_GITHUB_TOKEN: ${{ github.token }}
+    MISE_AUTO_INSTALL: "0"
+    MISE_HTTP_RETRIES: "12"
+
+jobs:
+    module:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@v7
+            - uses: jdx/mise-action@v5
+              with:
+                  auto_update: true
+                  install: false
+                  cache: true
+                  env: false
+            - run: mise install task emsdk
+            - name: Rebuild the module and compare
+              run: task check:module
