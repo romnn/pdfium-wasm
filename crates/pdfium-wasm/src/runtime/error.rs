@@ -44,6 +44,23 @@ pub enum Error {
         /// The limit the caller passed.
         max_chars: usize,
     },
+    /// The page range to copy is empty or ends past the last page.
+    #[error("pages {start}..{start}+{count} are not a range of the document's pages")]
+    PageRange {
+        /// The first page asked for, counted from 0.
+        start: u32,
+        /// The number of pages asked for.
+        count: u32,
+    },
+    /// The copied pages make a PDF larger than the caller allows.
+    #[error("the copied pages make a PDF of more than {max_bytes} bytes")]
+    CopyTooLarge {
+        /// The limit the caller passed.
+        max_bytes: usize,
+    },
+    /// pdfium cannot copy the pages into a new document or save it.
+    #[error("pdfium cannot copy the pages")]
+    Copy,
     /// The page has no size that can be rendered.
     #[error("page {page} has no size that can be rendered")]
     RenderSize {

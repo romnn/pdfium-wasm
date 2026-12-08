@@ -12,7 +12,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "public/fpdf_edit.h"
 #include "public/fpdf_formfill.h"
+#include "public/fpdf_ppo.h"
+#include "public/fpdf_save.h"
 #include "public/fpdf_sysfontinfo.h"
 #include "public/fpdf_text.h"
 #include "public/fpdfview.h"
@@ -26,6 +29,8 @@ enum : int32_t {
   PW_ERR_TEXT_TOO_LONG = -4,
   PW_ERR_ALLOC = -5,
   PW_ERR_BOUNDS = -6,
+  PW_ERR_TOO_LARGE = -7,
+  PW_ERR_COPY = -8,
 };
 
 namespace {
@@ -80,6 +85,53 @@ FPDF_SYSFONTINFO g_font_info = {};
 
 Document* AsDocument(int32_t handle) {
   return reinterpret_cast<Document*>(static_cast<uintptr_t>(handle));
+}
+
+// One character of a page, as pw_page_chars writes it.
+struct PageChar {
+  uint32_t unicode;
+  float left;
+  float bottom;
+  float right;
+  float top;
+};
+static_assert(sizeof(PageChar) == 20);
+
+// A growing malloc'd buffer that pdfium saves a document into, up to `max` bytes.
+// `write` comes first, so the FPDF_FILEWRITE pdfium calls back with is this struct.
+struct Output {
+  FPDF_FILEWRITE write;
+  unsigned char* bytes;
+  size_t len;
+  size_t cap;
+  size_t max;
+  bool too_large;
+  bool alloc_failed;
+};
+
+int WriteBlock(FPDF_FILEWRITE* write, const void* data, unsigned long size) {
+  auto* output = reinterpret_cast<Output*>(write);
+  if (size > output->max - output->len) {
+    output->too_large = true;
+    return 0;
+  }
+  size_t needed = output->len + size;
+  if (needed > output->cap) {
+    size_t cap = output->cap < 65536 ? 65536 : output->cap;
+    while (cap < needed) {
+      cap = cap > output->max / 2 ? output->max : cap * 2;
+    }
+    auto* grown = static_cast<unsigned char*>(realloc(output->bytes, cap));
+    if (!grown) {
+      output->alloc_failed = true;
+      return 0;
+    }
+    output->bytes = grown;
+    output->cap = cap;
+  }
+  memcpy(output->bytes + output->len, data, size);
+  output->len = needed;
+  return 1;
 }
 
 }  // namespace
@@ -184,6 +236,123 @@ int32_t pw_page_text(int32_t handle, int32_t index, int32_t max_chars, uint32_t*
   }
   FPDF_ClosePage(page);
   return result;
+}
+
+// Every character of the page, in pdfium's text order, as PageChar records: its Unicode value
+// (FPDFText_GetUnicode) and its tight box in page coordinates (FPDFText_GetCharBox).
+// Writes a malloc'd array to `out[0]` and its length to `out[1]`.
+// Fails with PW_ERR_TEXT_TOO_LONG, before it allocates the array, when the page has more than
+// `max_chars` characters.
+PW_EXPORT("pw_page_chars")
+int32_t pw_page_chars(int32_t handle, int32_t index, int32_t max_chars, uint32_t* out) {
+  FPDF_PAGE page = FPDF_LoadPage(AsDocument(handle)->doc, index);
+  if (!page) {
+    return PW_ERR_PAGE;
+  }
+  int32_t result = 0;
+  FPDF_TEXTPAGE text = FPDFText_LoadPage(page);
+  int count = text ? FPDFText_CountChars(text) : -1;
+  if (count < 0) {
+    result = PW_ERR_TEXT;
+  } else if (count > max_chars) {
+    result = PW_ERR_TEXT_TOO_LONG;
+  } else {
+    // calloc checks the size for overflow; one record keeps a page without text from
+    // allocating nothing.
+    auto* chars = static_cast<PageChar*>(calloc(count > 0 ? count : 1, sizeof(PageChar)));
+    if (!chars) {
+      result = PW_ERR_ALLOC;
+    } else {
+      for (int i = 0; i < count; ++i) {
+        double left = 0, right = 0, bottom = 0, top = 0;
+        FPDFText_GetCharBox(text, i, &left, &right, &bottom, &top);
+        chars[i] = {FPDFText_GetUnicode(text, i), static_cast<float>(left),
+                    static_cast<float>(bottom), static_cast<float>(right),
+                    static_cast<float>(top)};
+      }
+      out[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(chars));
+      out[1] = static_cast<uint32_t>(count);
+    }
+  }
+  if (text) {
+    FPDFText_ClosePage(text);
+  }
+  FPDF_ClosePage(page);
+  return result;
+}
+
+// Writes the page's visible box in page coordinates, its crop box intersected with its media
+// box with inherited boxes resolved (FPDF_GetPageBoundingBox), to `out[0..4]` as left, bottom,
+// right, top, and its intrinsic clockwise rotation in quarter turns (FPDFPage_GetRotation) to
+// `out[4]`, as a float.
+PW_EXPORT("pw_page_geometry") int32_t pw_page_geometry(int32_t handle, int32_t index, float* out) {
+  FPDF_PAGE page = FPDF_LoadPage(AsDocument(handle)->doc, index);
+  if (!page) {
+    return PW_ERR_PAGE;
+  }
+  FS_RECTF box;
+  int rotation = FPDFPage_GetRotation(page);
+  int32_t result = PW_ERR_PAGE;
+  if (FPDF_GetPageBoundingBox(page, &box) && rotation >= 0) {
+    out[0] = box.left;
+    out[1] = box.bottom;
+    out[2] = box.right;
+    out[3] = box.top;
+    out[4] = static_cast<float>(rotation);
+    result = 0;
+  }
+  FPDF_ClosePage(page);
+  return result;
+}
+
+// Copies `count` pages from `start` into a new document and saves it as a PDF: writes a malloc'd
+// buffer to `out[0]` and its length in bytes to `out[1]`.
+// Fails with PW_ERR_PAGE when the range is empty or past the last page, and with
+// PW_ERR_TOO_LARGE as soon as the PDF would grow past `max_bytes`.
+PW_EXPORT("pw_copy_pages")
+int32_t pw_copy_pages(int32_t handle, int32_t start, int32_t count, uint32_t max_bytes,
+                      uint32_t* out) {
+  FPDF_DOCUMENT source = AsDocument(handle)->doc;
+  int pages = FPDF_GetPageCount(source);
+  if (start < 0 || count <= 0 || start >= pages || count > pages - start) {
+    return PW_ERR_PAGE;
+  }
+  auto* indices = static_cast<int*>(calloc(count, sizeof(int)));
+  if (!indices) {
+    return PW_ERR_ALLOC;
+  }
+  for (int i = 0; i < count; ++i) {
+    indices[i] = start + i;
+  }
+  FPDF_DOCUMENT copy = FPDF_CreateNewDocument();
+  if (!copy) {
+    free(indices);
+    return PW_ERR_ALLOC;
+  }
+  Output output = {};
+  output.write.version = 1;
+  output.write.WriteBlock = WriteBlock;
+  output.max = max_bytes;
+  bool imported = FPDF_ImportPagesByIndex(copy, source, indices, count, 0);
+  free(indices);
+  // Flags 0 saves the whole document, as pdfium-render's save_to_bytes does.
+  bool saved = imported && FPDF_SaveAsCopy(copy, &output.write, 0);
+  FPDF_CloseDocument(copy);
+  int32_t result = 0;
+  if (output.alloc_failed) {
+    result = PW_ERR_ALLOC;
+  } else if (output.too_large) {
+    result = PW_ERR_TOO_LARGE;
+  } else if (!saved) {
+    result = PW_ERR_COPY;
+  }
+  if (result != 0) {
+    free(output.bytes);
+    return result;
+  }
+  out[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(output.bytes));
+  out[1] = static_cast<uint32_t>(output.len);
+  return 0;
 }
 
 // Renders the page into a `width` x `height` RGBA bitmap on white, with annotations and form

@@ -4,7 +4,7 @@ mod document;
 mod error;
 mod imports;
 
-pub use document::{Document, PageSize, RenderedPage};
+pub use document::{Document, PageChar, PageGeometry, PageRect, PageSize, RenderedPage};
 pub use error::Error;
 
 use crate::MODULE;

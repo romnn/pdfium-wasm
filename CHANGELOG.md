@@ -8,6 +8,9 @@
   crate links no Zstandard and every `Sandbox` compiles the module. `default-features = false`
   with `runtime` alone no longer caches, offers `SandboxBuilder::cache` or re-exports wasmtime's
   `Cache`, `CacheConfig` and `Config::cache`; add `cache` to keep them.
+- **Character boxes, page geometry and page-range copies.** `Document::page_chars` returns each
+  character with its box, `Document::page_geometry` a page's visible box and rotation, and
+  `Document::copy_pages` a range of pages as a new PDF, each bounded like the other calls.
 
 ## v0.1.0
 

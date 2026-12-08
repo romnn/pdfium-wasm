@@ -5,7 +5,7 @@ mod common;
 use color_eyre::eyre::{self, WrapErr as _};
 use common::{TEXT_PAGES, fixture, read_text_fixture};
 use pdfium_wasm::wasmtime::OptLevel;
-use pdfium_wasm::{Error, Limits, MODULE, PageSize, Sandbox};
+use pdfium_wasm::{Error, Limits, MODULE, PageGeometry, PageRect, PageSize, Sandbox};
 
 #[test]
 fn the_module_is_webassembly() {
@@ -58,6 +58,147 @@ fn bounds_page_text() -> eyre::Result<()> {
     ));
     // Callers pass `usize::MAX` for no limit.
     assert!(document.page_text(0, usize::MAX)?.contains("page 1 of 3"));
+    Ok(())
+}
+
+/// Each character comes with its box in page coordinates: text.pdf's title starts at (72, 700)
+/// in 24 pt Helvetica, and geometry.pdf's text at (100, 600) in 20 pt, before its rotation.
+#[test]
+fn reads_character_boxes() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    for (name, title, (x, baseline), size) in [
+        (
+            "text.pdf",
+            "pdfium-wasm fixture, page 1 of 3",
+            (72.0, 700.0),
+            24.0,
+        ),
+        ("geometry.pdf", "Geometry", (100.0, 600.0), 20.0),
+    ] {
+        let mut document = sandbox.open(&fixture(name)?, Limits::default())?;
+        let chars = document.page_chars(0, 100_000)?;
+        let text: String = chars.iter().filter_map(|c| c.unicode).collect();
+        assert!(text.starts_with(title), "{name}: {text}");
+        let first = chars.first().map(|c| c.bounds);
+        assert!(
+            first.is_some_and(
+                |PageRect {
+                     left, bottom, top, ..
+                 }| {
+                    (x..x + 2.0).contains(&left)
+                        && (baseline - size..baseline).contains(&bottom)
+                        && (baseline..baseline + size).contains(&top)
+                }
+            ),
+            "{name}: {first:?}"
+        );
+        for c in chars
+            .iter()
+            .filter(|c| c.unicode.is_some_and(char::is_alphanumeric))
+        {
+            assert!(c.bounds.right > c.bounds.left, "{name}: {c:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A page with more characters than allowed fails without being read, as for its text.
+#[test]
+fn bounds_page_chars() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(&fixture("text.pdf")?, Limits::default())?;
+    assert!(matches!(
+        document.page_chars(0, 10),
+        Err(Error::TextTooLong {
+            page: 0,
+            max_chars: 10
+        })
+    ));
+    assert!(matches!(
+        document.page_chars(TEXT_PAGES, 10),
+        Err(Error::Page { page: 3 })
+    ));
+    // Callers pass `usize::MAX` for no limit.
+    let first = document.page_chars(0, usize::MAX)?.first().copied();
+    assert_eq!(first.and_then(|c| c.unicode), Some('p'));
+    Ok(())
+}
+
+/// geometry.pdf's page inherits a crop box that reaches past its media box, and turns a
+/// quarter clockwise.
+#[test]
+fn reads_page_geometry() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(&fixture("geometry.pdf")?, Limits::default())?;
+    assert_eq!(
+        document.page_geometry(0)?,
+        PageGeometry {
+            visible_box: PageRect {
+                left: 0.0,
+                bottom: 60.0,
+                right: 500.0,
+                top: 792.0
+            },
+            rotation_degrees: 90,
+        }
+    );
+    let mut document = sandbox.open(&fixture("text.pdf")?, Limits::default())?;
+    assert_eq!(
+        document.page_geometry(1)?,
+        PageGeometry {
+            visible_box: PageRect {
+                left: 0.0,
+                bottom: 0.0,
+                right: 612.0,
+                top: 792.0
+            },
+            rotation_degrees: 0,
+        }
+    );
+    assert!(matches!(
+        document.page_geometry(TEXT_PAGES),
+        Err(Error::Page { page: 3 })
+    ));
+    Ok(())
+}
+
+/// The copy is a PDF of the asked pages, with their text; a range or size it cannot have fails
+/// only that call.
+#[test]
+fn copies_a_page_range() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(&fixture("text.pdf")?, Limits::default())?;
+    let copy = document.copy_pages(1, 2, 1024 * 1024)?;
+    let mut copied = sandbox.open(&copy, Limits::default())?;
+    assert_eq!(copied.page_count()?, 2);
+    assert!(copied.page_text(0, 100_000)?.contains("page 2 of 3"));
+    assert!(copied.page_text(1, 100_000)?.contains("page 3 of 3"));
+
+    for (start, count) in [(0, 0), (2, 2), (TEXT_PAGES, 1), (u32::MAX, 1)] {
+        let result = document.copy_pages(start, count, 1024 * 1024);
+        assert!(
+            matches!(result, Err(Error::PageRange { start: s, count: c }) if (s, c) == (start, count)),
+            "{start}+{count}: {result:?}"
+        );
+    }
+    let result = document.copy_pages(0, 1, copy.len() / 4);
+    assert!(
+        matches!(result, Err(Error::CopyTooLarge { max_bytes }) if max_bytes == copy.len() / 4),
+        "{result:?}"
+    );
+    // Neither failure poisons the document.
+    document.copy_pages(0, TEXT_PAGES, 1024 * 1024)?;
+    Ok(())
+}
+
+/// The pages of an encrypted document copy out decrypted, into a PDF without encryption.
+#[test]
+fn copies_pages_out_of_an_encrypted_document() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(&fixture("encrypted.pdf")?, Limits::default())?;
+    let mut copied = sandbox.open(&document.copy_pages(0, 1, 1024 * 1024)?, Limits::default())?;
+    assert!(!copied.is_encrypted()?);
+    assert!(copied.page_text(0, 100_000)?.contains("page 1 of 3"));
     Ok(())
 }
 
