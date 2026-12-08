@@ -106,6 +106,19 @@ fn a_cancelled_document_refuses_even_a_quick_call() -> eyre::Result<()> {
 }
 
 #[test]
+fn a_clone_reads_the_cancellation_of_another() -> eyre::Result<()> {
+    let job = CancelToken::default();
+    let worker = job.clone();
+    assert!(!worker.is_cancelled());
+    std::thread::spawn(move || job.cancel())
+        .join()
+        .map_err(|_| eyre::eyre!("the canceller panicked"))?;
+    assert!(worker.is_cancelled());
+    assert!(worker.clone().is_cancelled());
+    Ok(())
+}
+
+#[test]
 fn another_thread_cancels_a_running_call() -> eyre::Result<()> {
     let sandbox = Sandbox::new()?;
     let cancel = CancelToken::default();

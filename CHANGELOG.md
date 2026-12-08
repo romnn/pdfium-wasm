@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`CancelToken::is_cancelled` is public.** A job that cancels through one clone reads the
+  cancellation through another, without a second flag of its own.
+
 ## v0.1.0
 
 - **pdfium in a WebAssembly sandbox, one instance per PDF.** `Sandbox::open` reads text from and
