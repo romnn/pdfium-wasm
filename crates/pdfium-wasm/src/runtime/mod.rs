@@ -47,17 +47,25 @@ impl Default for Limits {
 ///
 /// A call running in pdfium stops at the next epoch tick, about 2 ms, once its thread is
 /// scheduled; every later call fails with [`Error::Cancelled`].
+///
+/// Clones share one flag, so a job can use the token as its only cancellation flag: cancel it
+/// through one clone and read [`CancelToken::is_cancelled`] through another.
+/// Cancellation cannot be undone.
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken(Arc<AtomicBool>);
 
 impl CancelToken {
     /// Cancels the documents opened with this token.
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.0.store(true, Ordering::Release);
     }
 
-    fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+    /// Whether [`CancelToken::cancel`] was called on this token or any of its clones.
+    ///
+    /// Writes a thread made before cancelling are visible to a thread that reads `true`.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
     }
 }
 

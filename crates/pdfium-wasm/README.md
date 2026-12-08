@@ -108,6 +108,11 @@ let limits = Limits {
     // `cancel.cancel()` from any thread stops the running call at its next 2 ms epoch tick.
     cancel: cancel.clone(),
 };
+
+// Clones share one flag, so the job reads it between calls, such as before the next page.
+if cancel.is_cancelled() {
+    return;
+}
 ```
 
 A call that hits a limit or crashes pdfium returns `Error::MemoryLimit`, `Error::Timeout`,
