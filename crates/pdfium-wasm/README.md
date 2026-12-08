@@ -49,7 +49,7 @@ cargo add pdfium-wasm
 ```
 
 The crate holds the module, so there is nothing else to download, build or ship.
-A `Sandbox` compiles the 5.1 MB module to native code when wasmtime's cache, in
+A `Sandbox` compiles the 3.8 MB module to native code when wasmtime's cache, in
 `~/.cache/wasmtime` on Linux, holds no copy for this module and wasmtime version.
 A later process loads a compatible cached copy instead; [Performance](#performance) shows how
 long both take.
