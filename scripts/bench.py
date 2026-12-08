@@ -202,21 +202,21 @@ def readme_table(wall: dict, rss: dict, setup: dict, compile_ms: float, caption:
     for case in CASES:
         native = statistics.median(wall[case, "native"])
         wasm = statistics.median(wall[case, "wasm"])
-        rows.append([case.label(), f"{readable(native)} / {readable(wasm)}",
-                     f"{wasm / native:.1f}×",
-                     f"{statistics.median(rss[case, 'native']) / MIB:.0f} / "
+        rows.append([case.label(), readable(native), readable(wasm), f"{wasm / native:.1f}×",
+                     f"{statistics.median(rss[case, 'native']) / MIB:.0f}",
                      f"{statistics.median(rss[case, 'wasm']) / MIB:.0f}"])
     native = statistics.median(setup["native"])
     wasm = statistics.median(setup["wasm"])
-    rows.append(["Start the engine, wasm from its cache",
-                 f"{readable(native)} / {readable(wasm)}", f"{wasm / native:.1f}×", ""])
-    # Native and wasm share a cell per metric, so the table fits a phone's width.
+    rows.append(["Start the engine, wasm from its cache", readable(native), readable(wasm),
+                 f"{wasm / native:.1f}×", "", ""])
     lines = [
         '<div align="center">',
         "",
         "<table>",
-        "  <tr><th>Request</th><th>Wall time, ms<br><sub>native / wasm</sub></th>"
-        "<th>Wasm ÷ native</th><th>Peak RSS, MiB<br><sub>native / wasm</sub></th></tr>",
+        '  <tr><th rowspan="2">Request</th><th colspan="3">Wall time, ms</th>'
+        '<th colspan="2">Peak RSS, MiB</th></tr>',
+        "  <tr>" + "".join(f"<th><sub>{name}</sub></th>"
+                           for name in ("native", "wasm", "", "native", "wasm")) + "</tr>",
     ]
     for row in rows:
         cells = [f"<td>{row[0]}</td>"] + [f'<td align="right">{cell}</td>' for cell in row[1:]]
