@@ -5,7 +5,8 @@
 <p align="center">
     <a href="#install">Install</a> · <a href="#example">Example</a> ·
     <a href="#limits">Limits</a> · <a href="#performance">Performance</a> ·
-    <a href="#configuration">Configuration</a>
+    <a href="#configuration">Configuration</a> ·
+    <a href="https://romnn.github.io/pdfium-wasm/">Benchmarks</a>
 </p>
 
 <p align="center">
