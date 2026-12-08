@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.0
+
 - **pdfium in a WebAssembly sandbox, one instance per PDF.** `Sandbox::open` reads text from and
   renders pages of a PDF in its own wasmtime instance, with a memory cap, a deadline and a
   `CancelToken`.
