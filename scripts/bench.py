@@ -14,7 +14,7 @@ render a few fixed pages, and close it. Per case and engine it records:
   wasmtime's own heap, about 23 MiB of it for the module, held once per process, while pdfium's
   allocations sit in the instance's linear memory, recorded as guest memory.
 
-It also times compiling the module without a cache.
+It also times starting each engine in a new process, and compiling the module without a cache.
 Every request's output (characters read or pixel sizes) must match between the engines and
 across runs, or the benchmark fails before recording anything.
 
@@ -23,12 +23,19 @@ strings carry benchtrail's typed payload.
 Only wall times record the CPU model in their environment, so the dashboard splits them by CPU,
 while counts and memory stay one series across runners.
 
-Usage: python3 scripts/bench.py --binary target/release/bench --json target/bench/history.json
+With `--readme`, it also writes the wall times and peak RSS as one HTML table between the
+`<!-- bench:start -->` and `<!-- bench:end -->` lines of that file, with the machine, its load and
+the commit in the caption, for an idle run on a fixed machine.
+
+Usage: python3 scripts/bench.py --binary target/release/bench [--json PATH] [--readme PATH]
        [--valgrind PATH] [--rounds N]
-The documents come from corpus/fetch.sh and the crate's test fixtures.
+The documents come from corpus/ (one committed, one that corpus/fetch.sh downloads) and the
+crate's test fixtures.
 """
 
 import argparse
+import datetime
+import html
 import json
 import os
 import platform
@@ -53,17 +60,30 @@ class Case:
     pages: str
     # Requests per timed batch, so each batch takes about a second natively.
     repeat: int
+    # The document as a link, for the README's table.
+    link: str
+
+    def label(self) -> str:
+        """The request as the README's table names it, from what the case does."""
+        count = len(self.pages.split(","))
+        work = "text of" if self.operation == "text" else "render of"
+        return f"{self.link}: {work} {count} page{'s' if count > 1 else ''}"
 
 
+FIXTURE = "crates/pdfium-wasm/tests/fixtures/text.pdf"
+FIXTURE_LINK = f'<a href="https://github.com/romnn/pdfium-wasm/blob/main/{FIXTURE}">text.pdf</a>'
+ARXIV_LINK = '<a href="https://arxiv.org/abs/1706.03762v7">arXiv paper</a>'
+SCAN_LINK = '<a href="https://ntrs.nasa.gov/citations/19930091059">NACA scan</a>'
 CASES = [
     # A three-page text document, the fixed cost of a request.
-    Case("fixture", "crates/pdfium-wasm/tests/fixtures/text.pdf", "text", "0,1,2", 50),
-    Case("fixture", "crates/pdfium-wasm/tests/fixtures/text.pdf", "render", "0", 20),
+    Case("fixture", FIXTURE, "text", "0,1,2", 50, FIXTURE_LINK),
+    Case("fixture", FIXTURE, "render", "0", 20, FIXTURE_LINK),
     # A typeset paper with embedded fonts and vector figures.
-    Case("arxiv", "corpus/public/text-arxiv-attention.pdf", "text", "0,1,2,3,4", 20),
-    Case("arxiv", "corpus/public/text-arxiv-attention.pdf", "render", "2", 10),
+    Case("arxiv", "corpus/public/text-arxiv-attention.pdf", "text", "0,1,2,3,4", 20, ARXIV_LINK),
+    # Its third page holds the model's architecture figure.
+    Case("arxiv", "corpus/public/text-arxiv-attention.pdf", "render", "2", 10, ARXIV_LINK),
     # A scanned report, whose pages are images to decode.
-    Case("scan", "corpus/public/scan-naca-tr1135.pdf", "render", "0", 10),
+    Case("scan", "corpus/naca-tr1135-p1.pdf", "render", "0", 10, SCAN_LINK),
 ]
 ENGINES = ("native", "wasm")
 
@@ -171,14 +191,63 @@ def entry(dimensions: dict, metric: str, label: str, unit: str, value, environme
             "extra": json.dumps(payload, separators=(",", ":"))}
 
 
+def readable(value: float) -> str:
+    """Three significant digits, without an exponent: 0.316, 20.0, 113."""
+    return f"{value:#.3g}" if value < 100 else f"{value:.0f}"
+
+
+def readme_table(wall: dict, rss: dict, setup: dict, compile_ms: float, caption: str) -> str:
+    """The README's table: per request, each engine's wall time and peak RSS, and their ratio."""
+    rows = []
+    for case in CASES:
+        native = statistics.median(wall[case, "native"])
+        wasm = statistics.median(wall[case, "wasm"])
+        rows.append([case.label(), readable(native), readable(wasm), f"{wasm / native:.1f}×",
+                     f"{statistics.median(rss[case, 'native']) / MIB:.0f}",
+                     f"{statistics.median(rss[case, 'wasm']) / MIB:.0f}"])
+    native = statistics.median(setup["native"])
+    wasm = statistics.median(setup["wasm"])
+    rows.append(["Start the engine, wasm from its cache", readable(native), readable(wasm),
+                 f"{wasm / native:.1f}×", "", ""])
+    lines = [
+        '<div align="center">',
+        "",
+        "<table>",
+        '  <tr><th rowspan="2">Request</th><th colspan="3">Wall time, ms</th>'
+        '<th colspan="2">Peak RSS, MiB</th></tr>',
+        "  <tr>" + "".join(f"<th><sub>{name}</sub></th>"
+                           for name in ("native", "wasm", "", "native", "wasm")) + "</tr>",
+    ]
+    for row in rows:
+        cells = [f"<td>{row[0]}</td>"] + [f'<td align="right">{cell}</td>' for cell in row[1:]]
+        lines.append("  <tr>" + "".join(cells) + "</tr>")
+    lines += ["</table>", "", "</div>", "", f"<sub>{caption} Starting a sandbox with wasmtime's "
+              f"cache disabled, which compiles the module, took {compile_ms / 1000:.1f} s.</sub>"]
+    return "\n".join(lines)
+
+
+def write_readme(path: Path, table: str) -> None:
+    """Replaces the lines between the README's benchmark markers with `table`."""
+    start, end = "<!-- bench:start -->", "<!-- bench:end -->"
+    text = path.read_text()
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):
+        sys.exit(f"{path} needs one {start} line followed by one {end} line")
+    before, rest = text.split(start)
+    _, after = rest.split(end)
+    path.write_text(f"{before}{start}\n{table}\n{end}{after}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--binary", type=Path, required=True, help="the release bench binary")
-    parser.add_argument("--json", type=Path, required=True, help="where to write the history")
+    parser.add_argument("--json", type=Path, help="where to write the history")
+    parser.add_argument("--readme", type=Path, help="the README to write the table into")
     parser.add_argument("--valgrind", help="the valgrind that counts instructions and heap "
-                        "(default: the one on PATH; without one, only times are measured)")
+                        "(default: the one on PATH; an empty value or none found measures only times and RSS)")
     parser.add_argument("--rounds", type=int, default=10, help="timed batches per case and engine")
     args = parser.parse_args()
+    if not args.json and not args.readme:
+        parser.error("name --json, --readme or both, or the results go nowhere")
 
     missing = [case.path for case in CASES if not (ROOT / case.path).exists()]
     if missing:
@@ -186,11 +255,12 @@ def main() -> None:
     rustc = version(["rustc", "--version"])
     cpu_name = cpu_model()
     cpu = short_cpu(cpu_name)
-    valgrind_path = args.valgrind or shutil.which("valgrind")
+    valgrind_path = shutil.which("valgrind") if args.valgrind is None else args.valgrind or None
     valgrind = version([valgrind_path, "--version"]) if valgrind_path else None
     if not valgrind:
         print("valgrind not found: instructions and heap are not measured", file=sys.stderr)
 
+    load_before = os.getloadavg()[0]
     # A first wasm request compiles the module into wasmtime's cache, outside any timing.
     child(request(args.binary, CASES[0], "wasm", 0))
     compile_ms = statistics.median(
@@ -209,6 +279,7 @@ def main() -> None:
 
     wall = {(case, engine): [] for case in CASES for engine in ENGINES}
     rss = {(case, engine): [] for case in CASES for engine in ENGINES}
+    setup = {engine: [] for engine in ENGINES}
     for round_index in range(args.rounds):
         for case in CASES:
             for engine in ENGINES[::-1] if round_index % 2 else ENGINES:
@@ -216,7 +287,9 @@ def main() -> None:
                 served = checked(case, engine, child(command))
                 wall[case, engine].append(served["batch_ms"] / case.repeat)
                 rss[case, engine].append(served["peak_rss"])
+                setup[engine].append(served["setup_ms"])
         print(f"round {round_index + 1}/{args.rounds}", file=sys.stderr)
+    load = max(load_before, os.getloadavg()[0])
 
     counted = {}
     if valgrind:
@@ -260,8 +333,16 @@ def main() -> None:
                 history.append(entry(dimensions, "guest-memory", "Guest memory", "MiB",
                                      round(guest / MIB, 2), {"rustc": rustc},
                                      "the instance's linear memory after the request"))
-    args.json.parent.mkdir(parents=True, exist_ok=True)
-    args.json.write_text(json.dumps(history, indent=2) + "\n")
+    if args.json:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps(history, indent=2) + "\n")
+    if args.readme:
+        commit = version(["git", "-C", str(ROOT), "describe", "--always", "--dirty"])
+        caption = (f"Median wall time per request over {args.rounds} batches, and median peak RSS "
+                   f"of the process serving a batch, on {html.escape(cpu_name)} with a 1-minute "
+                   f"load average of {load:.1f}, run at commit {commit} with {rustc} on "
+                   f"{datetime.date.today().isoformat()}.")
+        write_readme(args.readme, readme_table(wall, rss, setup, compile_ms, caption))
 
 
 if __name__ == "__main__":

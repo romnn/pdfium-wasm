@@ -4,7 +4,8 @@
 
 <p align="center">
     <a href="#install">Install</a> · <a href="#example">Example</a> ·
-    <a href="#limits">Limits</a> · <a href="#configuration">Configuration</a>
+    <a href="#limits">Limits</a> · <a href="#performance">Performance</a> ·
+    <a href="#configuration">Configuration</a>
 </p>
 
 <p align="center">
@@ -27,15 +28,16 @@ Good for:
 
 - **Untrusted input in a long-running process.** The module imports no file system, network or
   environment, so a pdfium bug stays inside its instance.
-- **Many documents at once.** Documents share no lock: rendering one page per request on 16
-  threads served 139 pages a second, against 26 for native pdfium behind its process-wide mutex.
+- **Many documents at once.** Documents share no lock, so threads serve different documents at
+  the same time, where [pdfium-embed](https://github.com/romnn/pdfium-embed), for one, holds a
+  process-wide lock around each native document.
 
 Not for:
 
 - **Editing, filling forms or saving PDFs.** It opens, extracts text and renders; use
   [pdfium-render](https://crates.io/crates/pdfium-render) for the rest of pdfium's API.
-- **The lowest latency on one document.** A page takes 1.0–2.9× native pdfium's time to render
-  (median 1.3×) and 1.2–2.1× to extract text (median 1.7×).
+- **The lowest latency on one document.** Every request [Performance](#performance) measures took
+  longer than with native pdfium.
 - **JavaScript or XFA forms.** The module is built without V8 and XFA.
 
 ## Install
@@ -45,10 +47,10 @@ cargo add pdfium-wasm
 ```
 
 The crate holds the module, so there is nothing else to download, build or ship.
-The first `Sandbox` a machine creates compiles the 3.8 MB module to native code, which takes
-0.6 s on 48 cores and 2.7 s on one.
-wasmtime's cache keeps the result, in `~/.cache/wasmtime` on Linux, so later processes load it in
-about 30 ms.
+A `Sandbox` compiles the 3.8 MB module to native code when wasmtime's cache, in
+`~/.cache/wasmtime` on Linux, holds no copy for this module and wasmtime version.
+A later process loads a compatible cached copy instead; [Performance](#performance) shows how
+long both take.
 
 For another WebAssembly runtime, pick one:
 
@@ -113,6 +115,36 @@ That document then refuses every later call with `Error::Poisoned`; the process 
 document carry on.
 A missing page or a page with too much text fails only that call.
 
+## Performance
+
+Each request opens a PDF from memory, reads the text of or renders its pages at 144 DPI, and
+closes it, in a process that has already started its engine.
+Native is pdfium-binaries' build of the same pdfium revision, through
+[pdfium-embed](https://github.com/romnn/pdfium-embed).
+
+<!-- bench:start -->
+<div align="center">
+
+<table>
+  <tr><th rowspan="2">Request</th><th colspan="3">Wall time, ms</th><th colspan="2">Peak RSS, MiB</th></tr>
+  <tr><th><sub>native</sub></th><th><sub>wasm</sub></th><th><sub></sub></th><th><sub>native</sub></th><th><sub>wasm</sub></th></tr>
+  <tr><td><a href="https://github.com/romnn/pdfium-wasm/blob/main/crates/pdfium-wasm/tests/fixtures/text.pdf">text.pdf</a>: text of 3 pages</td><td align="right">0.281</td><td align="right">0.547</td><td align="right">1.9×</td><td align="right">19</td><td align="right">31</td></tr>
+  <tr><td><a href="https://github.com/romnn/pdfium-wasm/blob/main/crates/pdfium-wasm/tests/fixtures/text.pdf">text.pdf</a>: render of 1 page</td><td align="right">1.14</td><td align="right">2.87</td><td align="right">2.5×</td><td align="right">30</td><td align="right">37</td></tr>
+  <tr><td><a href="https://arxiv.org/abs/1706.03762v7">arXiv paper</a>: text of 5 pages</td><td align="right">7.18</td><td align="right">12.8</td><td align="right">1.8×</td><td align="right">21</td><td align="right">33</td></tr>
+  <tr><td><a href="https://arxiv.org/abs/1706.03762v7">arXiv paper</a>: render of 1 page</td><td align="right">23.6</td><td align="right">53.6</td><td align="right">2.3×</td><td align="right">49</td><td align="right">60</td></tr>
+  <tr><td><a href="https://ntrs.nasa.gov/citations/19930091059">NACA scan</a>: render of 1 page</td><td align="right">28.0</td><td align="right">37.1</td><td align="right">1.3×</td><td align="right">31</td><td align="right">41</td></tr>
+  <tr><td>Start the engine, wasm from its cache</td><td align="right">3.51</td><td align="right">17.6</td><td align="right">5.0×</td><td align="right"></td><td align="right"></td></tr>
+</table>
+
+</div>
+
+<sub>Median wall time per request over 10 batches, and median peak RSS of the process serving a batch, on AMD Ryzen Threadripper 9960X 24-Cores with a 1-minute load average of 6.4, run at commit bc8b803 with rustc 1.100.0 (0ef1bc386 2026-11-09) on 2026-12-08. Starting a sandbox with wasmtime's cache disabled, which compiles the module, took 0.3 s.</sub>
+<!-- bench:end -->
+
+`task bench:readme` regenerates this table.
+CI records instruction counts, memory and times for each push to `main` on the
+[benchmark dashboard](https://romnn.github.io/pdfium-wasm/).
+
 ## Configuration
 
 `Sandbox::builder()` changes the defaults, including wasmtime's own settings:
@@ -139,19 +171,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Building the module
 
-The crate ships a prebuilt `pdfium.wasm`; rebuilding it is needed only to change pdfium.
+The crate ships a prebuilt `pdfium.wasm`, rebuilt whenever an input of its build changes:
+pdfium's revision, the patches, the C shim, the Emscripten version or the build scripts.
+It needs the Emscripten that [`mise.toml`](https://github.com/romnn/pdfium-wasm/blob/main/mise.toml)
+pins:
 
 ```bash
-scripts/build-pdfium.sh
+mise install
+task build:module
 ```
 
-- **What it does:** fetches pdfium and Emscripten at pinned revisions, builds the module, and
-  copies it with the licenses of everything linked into it to `crates/pdfium-wasm/module/`.
+- **What it does:** fetches pdfium at a pinned revision, builds the module with the Emscripten
+  that `mise.toml` pins, and copies it with the licenses of everything linked into it to
+  `crates/pdfium-wasm/module/`.
 - **What it costs:** about 6 GB of disk and 8 minutes from an empty directory, mostly downloads.
-- **What it gives:** the same bytes every time; two builds from scratch were byte-identical.
-
-[REPORT.md](https://github.com/romnn/pdfium-wasm/blob/main/REPORT.md) records how the module is built and how it was measured against native
-pdfium for speed, safety and output.
+- **What it gives:** the same bytes every time; CI rebuilds the module and fails when it differs
+  from the committed one.
 
 ## License
 

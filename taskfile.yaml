@@ -145,6 +145,13 @@ tasks:
             - cargo build --release --locked -p bench
             - python3 scripts/bench.py --binary target/release/bench --json target/bench/history.json {{.CLI_ARGS}}
 
+    bench:readme:
+        desc: "measure wall time and RSS into the README's table; run it on an idle machine"
+        cmds:
+            - corpus/fetch.sh
+            - cargo build --release --locked -p bench
+            - python3 scripts/bench.py --binary target/release/bench --readme crates/pdfium-wasm/README.md --valgrind "" {{.CLI_ARGS}}
+
     fixtures:
         desc: "regenerate the test fixtures"
         cmds:
