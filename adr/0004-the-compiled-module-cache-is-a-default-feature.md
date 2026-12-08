@@ -12,15 +12,14 @@ off with `SandboxBuilder::cache(None)` still builds and ships that code and its 
 
 - The crate's `cache` feature, on by default, enables wasmtime's `cache` and implies `runtime`.
 - Without it, `SandboxBuilder::cache` does not exist and every `Sandbox` compiles the module.
-- The README's examples need the default features, so the crate documentation includes the
-  README only with `cache`.
 
 ## Consequences
 
 - `default-features = false, features = ["runtime"]` no longer caches and no longer offers
-  `SandboxBuilder::cache`: a breaking change for that configuration, so a minor release.
-- An application without the cache pays the compile on every start: a fraction of a second on
-  many cores, a few seconds on one.
+  `SandboxBuilder::cache` or wasmtime's cache API: a breaking change for that configuration, so
+  a minor release.
+- An application without the cache pays the compile on every start: in a release build, a
+  fraction of a second on many cores and a few seconds on one.
 
 ## References
 

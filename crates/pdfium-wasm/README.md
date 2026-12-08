@@ -54,8 +54,10 @@ A later process loads a compatible cached copy instead; [Performance](#performan
 long both take.
 
 The default `cache` feature keeps that cache, and links Zstandard to compress it.
-Without it, every `Sandbox` compiles the module, which takes a fraction of a second on many cores
-and a few seconds on one:
+Without it, every `Sandbox` compiles the module, which in a release build takes a fraction of a
+second on many cores and a few seconds on one.
+A debug build compiles about ten times slower unless its profile optimizes Cranelift, as
+`[profile.dev.package.cranelift-codegen]` with `opt-level = 3` does:
 
 ```bash
 cargo add pdfium-wasm --no-default-features --features runtime
@@ -174,8 +176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .configure(|config| {
             config.parallel_compilation(false);
         })
-        // Compiles on every start instead of caching in wasmtime's cache directory. Without
-        // the `cache` feature, this method does not exist and every start compiles.
+        // Compiles on every start instead of caching in wasmtime's cache directory.
         .cache(None)
         // Draws CJK text in fonts a document does not embed, which pdfium has no font for.
         .fallback_font(font)

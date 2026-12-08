@@ -161,6 +161,7 @@ impl SandboxBuilder {
 
     /// Caches compiled code in `cache`, or nowhere with `None`, instead of wasmtime's default
     /// cache directory.
+    /// Requires the `cache` feature, on by default.
     ///
     /// The cache holds native code that wasmtime loads without checking it, so only the
     /// process's own user may be able to write its directory.
