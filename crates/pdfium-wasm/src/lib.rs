@@ -1,5 +1,10 @@
-// The README's examples need the sandbox, so without it they would fail as doctests.
-#![cfg_attr(feature = "runtime", doc = include_str!("../README.md"))]
+// The README's examples need the default features, the sandbox and its cache, so without them
+// they would fail as doctests.
+#![cfg_attr(feature = "cache", doc = include_str!("../README.md"))]
+#![cfg_attr(
+    all(feature = "runtime", not(feature = "cache")),
+    doc = "pdfium in a WebAssembly sandbox, one instance per PDF: see [`Sandbox`]."
+)]
 #![cfg_attr(
     not(feature = "runtime"),
     doc = "pdfium as a WebAssembly module: see [`MODULE`]."

@@ -71,8 +71,8 @@ impl CancelToken {
 
 /// The compiled module and the engine that runs it; open documents from it on any thread.
 ///
-/// Creating one compiles the module, or loads it from wasmtime's cache; keep one per process
-/// and share it.
+/// Creating one compiles the module, or loads it from wasmtime's cache with the `cache`
+/// feature; keep one per process and share it.
 pub struct Sandbox {
     pre: InstancePre<State>,
     ticker: Arc<Ticker>,
@@ -107,6 +107,7 @@ impl Sandbox {
 }
 
 /// Where compiled code is cached between processes.
+#[cfg(feature = "cache")]
 enum CacheSetting {
     /// wasmtime's default cache directory, when one can be found.
     UserDefault,
@@ -119,10 +120,12 @@ enum CacheSetting {
 /// The defaults suit most uses:
 ///
 /// - wasmtime compiles the module with Cranelift on all cores, optimized for speed;
-/// - wasmtime's cache, in the user's cache directory (`~/.cache/wasmtime` on Linux), keeps the
-///   compiled module between processes, unless that directory cannot be found.
+/// - with the `cache` feature, on by default, wasmtime's cache in the user's cache directory
+///   (`~/.cache/wasmtime` on Linux) keeps the compiled module between processes, unless that
+///   directory cannot be found. Without it, every sandbox compiles the module.
 pub struct SandboxBuilder {
     config: wasmtime::Config,
+    #[cfg(feature = "cache")]
     cache: CacheSetting,
     fallback_font: Option<Arc<[u8]>>,
 }
@@ -131,6 +134,7 @@ impl Default for SandboxBuilder {
     fn default() -> Self {
         Self {
             config: wasmtime::Config::new(),
+            #[cfg(feature = "cache")]
             cache: CacheSetting::UserDefault,
             fallback_font: None,
         }
@@ -147,7 +151,8 @@ impl SandboxBuilder {
     /// lives.
     /// Exception handling and epoch interruption stay on whatever `configure` does, since the
     /// module needs the first and the deadlines the second.
-    /// The cache is set with [`SandboxBuilder::cache`], which overrides one set here.
+    /// With the `cache` feature, the cache is set with `SandboxBuilder::cache`, which overrides
+    /// one set here.
     #[must_use]
     pub fn configure(mut self, configure: impl FnOnce(&mut wasmtime::Config)) -> Self {
         configure(&mut self.config);
@@ -159,6 +164,7 @@ impl SandboxBuilder {
     ///
     /// The cache holds native code that wasmtime loads without checking it, so only the
     /// process's own user may be able to write its directory.
+    #[cfg(feature = "cache")]
     #[must_use]
     pub fn cache(mut self, cache: Option<wasmtime::Cache>) -> Self {
         self.cache = CacheSetting::Chosen(cache);
@@ -186,9 +192,11 @@ impl SandboxBuilder {
     pub fn build(self) -> Result<Sandbox, Error> {
         let Self {
             mut config,
+            #[cfg(feature = "cache")]
             cache,
             fallback_font,
         } = self;
+        #[cfg(feature = "cache")]
         config.cache(match cache {
             CacheSetting::UserDefault => wasmtime::Cache::new(wasmtime::CacheConfig::new()).ok(),
             CacheSetting::Chosen(cache) => cache,

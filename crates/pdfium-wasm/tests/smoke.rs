@@ -132,13 +132,12 @@ fn draws_cjk_text_only_with_a_fallback_font() -> eyre::Result<()> {
 /// The wasmtime configuration and the cache are the caller's to change.
 #[test]
 fn builds_a_sandbox_without_a_cache() -> eyre::Result<()> {
-    let sandbox = Sandbox::builder()
-        .configure(|config| {
-            config.cranelift_opt_level(OptLevel::SpeedAndSize);
-        })
-        .cache(None)
-        .build()?;
-    read_text_fixture(&sandbox)
+    let builder = Sandbox::builder().configure(|config| {
+        config.cranelift_opt_level(OptLevel::SpeedAndSize);
+    });
+    #[cfg(feature = "cache")]
+    let builder = builder.cache(None);
+    read_text_fixture(&builder.build()?)
 }
 
 /// Fuel would trap the first call, since the sandbox supplies none, so it fails at setup.
