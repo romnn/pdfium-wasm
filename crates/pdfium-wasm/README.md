@@ -123,6 +123,22 @@ Native is pdfium-binaries' build of the same pdfium revision, through
 [pdfium-embed](https://github.com/romnn/pdfium-embed).
 
 <!-- bench:start -->
+<div align="center">
+
+<table>
+  <tr><th rowspan="2">Request</th><th colspan="3">Wall time, ms</th><th colspan="2">Peak RSS, MiB</th></tr>
+  <tr><th><sub>native</sub></th><th><sub>wasm</sub></th><th><sub></sub></th><th><sub>native</sub></th><th><sub>wasm</sub></th></tr>
+  <tr><td><a href="https://github.com/romnn/pdfium-wasm/blob/main/crates/pdfium-wasm/tests/fixtures/text.pdf">text.pdf</a>: text of 3 pages</td><td align="right">0.281</td><td align="right">0.547</td><td align="right">1.9×</td><td align="right">19</td><td align="right">31</td></tr>
+  <tr><td><a href="https://github.com/romnn/pdfium-wasm/blob/main/crates/pdfium-wasm/tests/fixtures/text.pdf">text.pdf</a>: render of 1 page</td><td align="right">1.14</td><td align="right">2.87</td><td align="right">2.5×</td><td align="right">30</td><td align="right">37</td></tr>
+  <tr><td><a href="https://arxiv.org/abs/1706.03762v7">arXiv paper</a>: text of 5 pages</td><td align="right">7.18</td><td align="right">12.8</td><td align="right">1.8×</td><td align="right">21</td><td align="right">33</td></tr>
+  <tr><td><a href="https://arxiv.org/abs/1706.03762v7">arXiv paper</a>: render of 1 page</td><td align="right">23.6</td><td align="right">53.6</td><td align="right">2.3×</td><td align="right">49</td><td align="right">60</td></tr>
+  <tr><td><a href="https://ntrs.nasa.gov/citations/19930091059">NACA scan</a>: render of 1 page</td><td align="right">28.0</td><td align="right">37.1</td><td align="right">1.3×</td><td align="right">31</td><td align="right">41</td></tr>
+  <tr><td>Start the engine, wasm from its cache</td><td align="right">3.51</td><td align="right">17.6</td><td align="right">5.0×</td><td align="right"></td><td align="right"></td></tr>
+</table>
+
+</div>
+
+<sub>Median wall time per request over 10 batches, and median peak RSS of the process serving a batch, on AMD Ryzen Threadripper 9960X 24-Cores with a 1-minute load average of 6.4, run at commit bc8b803 with rustc 1.100.0 (0ef1bc386 2026-11-09) on 2026-12-08. Starting a sandbox with wasmtime's cache disabled, which compiles the module, took 0.3 s.</sub>
 <!-- bench:end -->
 
 `task bench:readme` regenerates this table.
