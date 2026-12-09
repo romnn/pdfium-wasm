@@ -114,6 +114,7 @@ struct Exports {
     malloc: TypedFunc<u32, u32>,
     free: TypedFunc<u32, ()>,
     open: TypedFunc<(u32, u32), i32>,
+    open_password: TypedFunc<(u32, u32, u32), i32>,
     last_error: TypedFunc<(), i32>,
     page_count: TypedFunc<i32, i32>,
     is_encrypted: TypedFunc<i32, i32>,
@@ -205,8 +206,18 @@ pub struct Document {
 }
 
 impl Document {
-    /// Instantiates the module, initializes pdfium and opens `bytes` in it.
-    pub(super) fn open(sandbox: &Sandbox, bytes: &[u8], limits: Limits) -> Result<Self, Error> {
+    /// Instantiates the module, initializes pdfium and opens `bytes` in it, with `password` if
+    /// there is one.
+    pub(super) fn open(
+        sandbox: &Sandbox,
+        bytes: &[u8],
+        password: Option<&str>,
+        limits: Limits,
+    ) -> Result<Self, Error> {
+        // pdfium reads the password up to its first NUL, so one with a NUL cannot be the one meant.
+        if password.is_some_and(|password| password.contains('\0')) {
+            return Err(Error::Password);
+        }
         let cap = limits.memory_bytes;
         let len = u32::try_from(bytes.len())
             .ok()
@@ -221,7 +232,25 @@ impl Document {
             f.memory
                 .write(&mut *store, usize::try_from(buffer)?, bytes)?;
             // The shim takes ownership of the buffer, and frees it if pdfium cannot open it.
-            match f.open.call(&mut *store, (buffer, len))? {
+            let handle = match password {
+                None => f.open.call(&mut *store, (buffer, len))?,
+                Some(password) => {
+                    let terminated = [password.as_bytes(), b"\0"].concat();
+                    let at = f
+                        .malloc
+                        .call(&mut *store, u32::try_from(terminated.len())?)?;
+                    if at == 0 {
+                        f.free.call(&mut *store, buffer)?;
+                        return Err(out_of_memory(store));
+                    }
+                    f.memory
+                        .write(&mut *store, usize::try_from(at)?, &terminated)?;
+                    let handle = f.open_password.call(&mut *store, (buffer, len, at))?;
+                    f.free.call(&mut *store, at)?;
+                    handle
+                }
+            };
+            match handle {
                 0 => Ok(Err(f.last_error.call(&mut *store, ())?.cast_unsigned())),
                 handle => Ok(Ok(handle)),
             }
@@ -279,6 +308,7 @@ impl Document {
             malloc: typed(&instance, &mut store, "malloc")?,
             free: typed(&instance, &mut store, "free")?,
             open: typed(&instance, &mut store, "pw_open")?,
+            open_password: typed(&instance, &mut store, "pw_open_password")?,
             last_error: typed(&instance, &mut store, "pw_last_error")?,
             page_count: typed(&instance, &mut store, "pw_page_count")?,
             is_encrypted: typed(&instance, &mut store, "pw_is_encrypted")?,

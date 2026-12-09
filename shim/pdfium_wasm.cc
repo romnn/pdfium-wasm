@@ -3,7 +3,8 @@
 // Pointers and lengths are offsets and sizes in the module's linear memory.
 // The host allocates input buffers with the exported malloc, and frees what a call returns with the
 // exported free (or drops the whole instance).
-// A call that fails returns a negative PW_ERR_* code, except pw_open, which returns 0.
+// A call that fails returns a negative PW_ERR_* code, except pw_open and pw_open_password, which
+// return 0.
 //
 // The calls mirror what pdfium-render 0.9.3 does for pdfium-embed, so the outputs compare
 // one to one with native pdfium.
@@ -149,16 +150,17 @@ PW_EXPORT("pw_init") void pw_init() {
   FPDF_SetSystemFontInfo(&g_font_info);
 }
 
-// Opens the `len` bytes at `bytes`, taking ownership of that malloc'd buffer.
+// Opens the `len` bytes at `bytes`, taking ownership of that malloc'd buffer, with `password`, a
+// NUL-terminated string or null.
 // Returns a document handle, or 0 with the reason in pw_last_error().
-PW_EXPORT("pw_open") int32_t pw_open(unsigned char* bytes, uint32_t len) {
+static int32_t Open(unsigned char* bytes, uint32_t len, const char* password) {
   auto* document = static_cast<Document*>(calloc(1, sizeof(Document)));
   if (!document) {
     free(bytes);
     return 0;
   }
   document->bytes = bytes;
-  document->doc = FPDF_LoadMemDocument64(bytes, len, nullptr);
+  document->doc = FPDF_LoadMemDocument64(bytes, len, password);
   if (!document->doc) {
     free(bytes);
     free(document);
@@ -173,6 +175,19 @@ PW_EXPORT("pw_open") int32_t pw_open(unsigned char* bytes, uint32_t len) {
   }
   document->form = form;
   return static_cast<int32_t>(reinterpret_cast<uintptr_t>(document));
+}
+
+// Opens the `len` bytes at `bytes`, taking ownership of that malloc'd buffer.
+// Returns a document handle, or 0 with the reason in pw_last_error().
+PW_EXPORT("pw_open") int32_t pw_open(unsigned char* bytes, uint32_t len) {
+  return Open(bytes, len, nullptr);
+}
+
+// As pw_open, for an encrypted document: `password`, a NUL-terminated string the caller keeps,
+// may be its user or its owner password, and a document that is not encrypted ignores it.
+PW_EXPORT("pw_open_password")
+int32_t pw_open_password(unsigned char* bytes, uint32_t len, const char* password) {
+  return Open(bytes, len, password);
 }
 
 PW_EXPORT("pw_last_error") int32_t pw_last_error() {
