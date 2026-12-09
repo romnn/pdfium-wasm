@@ -2,12 +2,14 @@
 
 ## Unreleased
 
+- **Text runs.** `Document::page_text_segments` returns pdfium's text runs, as pdfium-render's
+  text segments: the rectangle around each stretch of one text object's characters, with the text
+  inside it. `MODULE` exports them as `pw_page_segments`.
 - **`PageRect` helpers.** `width`, `height`, `union`, `expand` and `does_overlap`, as
   pdfium-embed's `Rect` has them.
 - **Words with their boxes.** `Document::page_words` groups a page's characters into words, each
   with the box around its glyphs, and splits off raised or lowered markers such as footnote
   numbers stored right after their word.
-
 - **Page coordinates mapped onto the shown page.** `PageGeometry::normalized_point` and
   `PageGeometry::normalized_rect` crop, turn and normalize a point or box, such as a character's,
   to where it lands on a render, and return `None` for a page that shows nothing.

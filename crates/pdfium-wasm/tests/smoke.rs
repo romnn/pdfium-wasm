@@ -206,6 +206,101 @@ fn groups_characters_into_words() -> eyre::Result<()> {
     Ok(())
 }
 
+/// A run is the rectangle around one text object's characters, with the text inside it: each
+/// line of text.pdf is one `Tj`, and so one run whose box is its glyphs' boxes together.
+#[test]
+fn reads_text_runs() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(&fixture("text.pdf")?, Limits::default())?;
+    let segments = document.page_text_segments(0, 100_000)?;
+    let chars = document.page_chars(0, 100_000)?;
+    // The page's lines from its characters, split at pdfium's generated line breaks, each with
+    // the box around its glyphs; pdfium leaves glyphs narrower or shorter than 0.01 points, such
+    // as spaces, out of a run's box.
+    let mut lines: Vec<(String, Option<PageRect>)> = Vec::new();
+    let (mut text, mut bounds) = (String::new(), None::<PageRect>);
+    for c in &chars {
+        if matches!(c.unicode, Some('\r' | '\n')) {
+            if !text.is_empty() {
+                lines.push((std::mem::take(&mut text), bounds.take()));
+            }
+            continue;
+        }
+        text.extend(c.unicode);
+        let glyph = c.bounds;
+        if glyph.width() >= 0.01 && glyph.height() >= 0.01 {
+            bounds = Some(bounds.map_or(glyph, |line| line.union(glyph)));
+        }
+    }
+    lines.push((text, bounds));
+    assert_eq!(
+        segments
+            .iter()
+            .map(|segment| (segment.text.trim().to_owned(), Some(segment.bounds)))
+            .collect::<Vec<_>>(),
+        lines
+            .into_iter()
+            .map(|(text, bounds)| (text.trim().to_owned(), bounds))
+            .collect::<Vec<_>>()
+    );
+    assert!(matches!(
+        document.page_text_segments(0, 10),
+        Err(Error::TextTooLong {
+            page: 0,
+            max_chars: 10
+        })
+    ));
+    assert!(matches!(
+        document.page_text_segments(TEXT_PAGES, 10),
+        Err(Error::Page { page: 3 })
+    ));
+
+    // One line in one font, drawn by two `Tj`s, is two runs.
+    let two = one_page_pdf(b"BT /F1 12 Tf 72 700 Td (Hello ) Tj (World) Tj ET");
+    let mut document = sandbox.open(&two, Limits::default())?;
+    let texts: Vec<String> = document
+        .page_text_segments(0, 100)?
+        .into_iter()
+        .map(|segment| segment.text.trim().to_owned())
+        .collect();
+    assert_eq!(texts, ["Hello", "World"]);
+    Ok(())
+}
+
+/// Six text objects drawn on top of each other are six runs whose texts each hold the others'
+/// characters: more units than `4 * max_chars + 2` allows, though the page has only `max_chars`
+/// characters. Each object has its own letters, since pdfium drops text drawn twice in one place.
+#[test]
+fn bounds_the_text_of_overlapping_runs() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let objects = [
+        "abcdefghij",
+        "klmnopqrst",
+        "uvwxyzABCD",
+        "EFGHIJKLMN",
+        "OPQRSTUVWX",
+        "YZ01234567",
+    ];
+    let content: Vec<u8> = objects
+        .iter()
+        .flat_map(|text| format!("BT /F1 12 Tf 72 700 Td ({text}) Tj ET\n").into_bytes())
+        .collect();
+    let mut document = sandbox.open(&one_page_pdf(&content), Limits::default())?;
+    let chars = document.page_chars(0, 1000)?.len();
+    let segments = document.page_text_segments(0, 1000)?;
+    let units: usize = segments.iter().map(|segment| segment.text.len()).sum();
+    assert_eq!(segments.len(), objects.len());
+    assert!(
+        units > 4 * chars + 2,
+        "{units} units from {chars} characters"
+    );
+    assert!(matches!(
+        document.page_text_segments(0, chars),
+        Err(Error::TextTooLong { page: 0, max_chars }) if max_chars == chars
+    ));
+    Ok(())
+}
+
 /// The box around a render's dark pixels, as fractions of its width and height.
 /// A render is at most 16 384 pixels on a side, so its pixel coordinates fit `u16`.
 fn ink_box(rendered: &RenderedPage) -> Option<DisplayRect> {
@@ -316,12 +411,19 @@ fn noise_pdf(bytes: usize) -> Vec<u8> {
             b'!' + state.to_le_bytes()[0] % 90
         })
         .collect();
+    one_page_pdf(&content)
+}
+
+/// A PDF of one US Letter page with `content` as its content stream, and Helvetica as `/F1`.
+fn one_page_pdf(content: &[u8]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
-    let objects: [&[u8]; 3] = [
+    let objects: [&[u8]; 4] = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
+          /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     ];
     for (number, body) in objects.iter().enumerate() {
         offsets.push(pdf.len());
@@ -330,15 +432,15 @@ fn noise_pdf(bytes: usize) -> Vec<u8> {
         pdf.extend(b"\nendobj\n");
     }
     offsets.push(pdf.len());
-    pdf.extend(format!("4 0 obj\n<< /Length {bytes} >>\nstream\n").bytes());
-    pdf.extend(content);
+    pdf.extend(format!("5 0 obj\n<< /Length {} >>\nstream\n", content.len()).bytes());
+    pdf.extend_from_slice(content);
     pdf.extend(b"\nendstream\nendobj\n");
     let xref = pdf.len();
-    pdf.extend(b"xref\n0 5\n0000000000 65535 f \n");
+    pdf.extend(b"xref\n0 6\n0000000000 65535 f \n");
     for offset in offsets {
         pdf.extend(format!("{offset:010} 00000 n \n").bytes());
     }
-    pdf.extend(format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes());
+    pdf.extend(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes());
     pdf
 }
 
