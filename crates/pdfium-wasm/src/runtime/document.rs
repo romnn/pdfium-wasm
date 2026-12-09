@@ -1,6 +1,7 @@
 //! One document in its own instance, and the host state behind it.
 
 use super::geometry::{PageGeometry, PageRect};
+use super::slots::Slot;
 use super::words::{self, PageWord};
 use super::{CancelToken, Error, Limits, Sandbox, Ticker};
 use std::sync::Arc;
@@ -211,6 +212,9 @@ pub struct Document {
         reason = "keeps the epoch advancing while the document can run code"
     )]
     ticker: Arc<Ticker>,
+    /// The document's place among its sandbox's open documents, if the sandbox bounds them;
+    /// last, so the instance is gone before the place is given back.
+    slot: Option<Slot>,
 }
 
 impl Document {
@@ -231,7 +235,16 @@ impl Document {
             .ok()
             .filter(|len| usize::try_from(*len).is_ok_and(|len| len < cap))
             .ok_or(Error::MemoryLimit { cap })?;
-        let mut document = Self::instantiate(sandbox, limits)?;
+        // The document's time starts now, so waiting for a place counts against it.
+        let started = Instant::now();
+        let deadline = started.checked_add(limits.timeout);
+        let slot = sandbox
+            .slots
+            .as_ref()
+            .map(|slots| slots.take(deadline, &limits.cancel))
+            .transpose()?;
+        let mut document = Self::instantiate(sandbox, limits, started)?;
+        document.slot = slot;
         let opened = document.call(|store, f| {
             let buffer = f.malloc.call(&mut *store, len)?;
             if buffer == 0 {
@@ -269,10 +282,10 @@ impl Document {
         Ok(document)
     }
 
-    /// Instantiates the module and initializes pdfium, with no document open yet.
-    fn instantiate(sandbox: &Sandbox, limits: Limits) -> Result<Self, Error> {
+    /// Instantiates the module and initializes pdfium, with no document open yet, for a document
+    /// whose time started at `now`.
+    fn instantiate(sandbox: &Sandbox, limits: Limits, now: Instant) -> Result<Self, Error> {
         let pre = &sandbox.pre;
-        let now = Instant::now();
         let cap = limits.memory_bytes;
         let mut store = Store::new(
             pre.module().engine(),
@@ -340,6 +353,7 @@ impl Document {
             scratch: 0,
             poisoned: false,
             ticker: Arc::clone(&sandbox.ticker),
+            slot: None,
         };
         document.scratch = document.call(|store, f| {
             initialize.call(&mut *store, ())?;
@@ -938,7 +952,8 @@ mod tests {
     #[test]
     fn a_trap_inside_pdfium_fails_alone() -> eyre::Result<()> {
         let sandbox = Sandbox::new()?;
-        let mut document = Document::instantiate(&sandbox, Limits::default())?;
+        let mut document =
+            Document::instantiate(&sandbox, Limits::default(), std::time::Instant::now())?;
         let result = document.call(|store, f| f.test_trap.call(store, ()));
         assert!(
             matches!(
@@ -950,7 +965,8 @@ mod tests {
             "{result:?}"
         );
         assert!(matches!(document.call(|_, _| Ok(())), Err(Error::Poisoned)));
-        let mut next = Document::instantiate(&sandbox, Limits::default())?;
+        let mut next =
+            Document::instantiate(&sandbox, Limits::default(), std::time::Instant::now())?;
         assert!(next.call(|_, _| Ok(())).is_ok());
         Ok(())
     }

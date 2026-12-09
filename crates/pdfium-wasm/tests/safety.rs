@@ -11,6 +11,7 @@ mod common;
 use color_eyre::eyre;
 use common::{MIB, TEXT_PAGES, fixture, limits, read_text_fixture};
 use pdfium_wasm::{CancelToken, Document, Error, Limits, Sandbox};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -107,6 +108,71 @@ fn a_call_budget_does_not_run_between_calls() -> eyre::Result<()> {
         std::thread::sleep(Duration::from_millis(400));
         document.page_text(page, 100_000)?;
     }
+    Ok(())
+}
+
+/// A sandbox bounded to one open document makes a second open wait until the first is dropped.
+#[test]
+fn a_bounded_sandbox_waits_for_a_free_place() -> eyre::Result<()> {
+    let sandbox = Sandbox::builder()
+        .max_open_documents(NonZeroUsize::MIN)
+        .build()?;
+    let bytes = fixture("text.pdf")?;
+    let first = sandbox.open(&bytes, limits(256 * MIB, Duration::from_secs(60)))?;
+    let (opened, second_opened) = mpsc::channel();
+    std::thread::scope(|scope| -> eyre::Result<()> {
+        scope.spawn(move || {
+            let result = sandbox
+                .open(&bytes, limits(256 * MIB, Duration::from_secs(60)))
+                .map(|mut document| document.page_count());
+            opened.send(result).ok();
+        });
+        assert!(
+            second_opened
+                .recv_timeout(Duration::from_millis(300))
+                .is_err(),
+            "the second document opened while the first was open"
+        );
+        drop(first);
+        let result = second_opened.recv_timeout(SLACK)?;
+        assert!(matches!(result, Ok(Ok(3))), "{result:?}");
+        Ok(())
+    })
+}
+
+/// An open that waits for a place still ends at its document's deadline, or when cancelled.
+#[test]
+fn a_waiting_open_ends_at_its_deadline_or_cancellation() -> eyre::Result<()> {
+    let sandbox = Sandbox::builder()
+        .max_open_documents(NonZeroUsize::MIN)
+        .build()?;
+    let bytes = fixture("text.pdf")?;
+    let _open = sandbox.open(&bytes, limits(256 * MIB, Duration::from_secs(60)))?;
+
+    let timeout = Duration::from_millis(300);
+    let started = Instant::now();
+    let result = sandbox.open(&bytes, limits(256 * MIB, timeout));
+    assert!(matches!(result, Err(Error::Timeout)), "{:?}", result.err());
+    assert!(started.elapsed() >= timeout && started.elapsed() < timeout + SLACK);
+
+    let cancel = CancelToken::default();
+    let limits = Limits {
+        cancel: cancel.clone(),
+        ..limits(256 * MIB, Duration::from_secs(60))
+    };
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        cancel.cancel();
+    });
+    let result = sandbox.open(&bytes, limits);
+    canceller
+        .join()
+        .map_err(|_| eyre::eyre!("the canceller panicked"))?;
+    assert!(
+        matches!(result, Err(Error::Cancelled)),
+        "{:?}",
+        result.err()
+    );
     Ok(())
 }
 

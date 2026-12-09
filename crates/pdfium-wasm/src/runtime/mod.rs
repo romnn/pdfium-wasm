@@ -4,6 +4,7 @@ mod document;
 mod error;
 mod geometry;
 mod imports;
+mod slots;
 mod words;
 
 pub use document::{Document, PageChar, PageSize, RenderedPage, TextSegment};
@@ -13,6 +14,7 @@ pub use words::PageWord;
 
 use crate::MODULE;
 use document::State;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -91,6 +93,8 @@ pub struct Sandbox {
     pre: InstancePre<State>,
     ticker: Arc<Ticker>,
     fallback_font: Option<Arc<[u8]>>,
+    /// The bound on open documents, if the builder set one.
+    slots: Option<Arc<slots::Slots>>,
 }
 
 impl Sandbox {
@@ -161,6 +165,7 @@ pub struct SandboxBuilder {
     #[cfg(feature = "cache")]
     cache: CacheSetting,
     fallback_font: Option<Arc<[u8]>>,
+    max_open_documents: Option<NonZeroUsize>,
 }
 
 impl Default for SandboxBuilder {
@@ -170,6 +175,7 @@ impl Default for SandboxBuilder {
             #[cfg(feature = "cache")]
             cache: CacheSetting::UserDefault,
             fallback_font: None,
+            max_open_documents: None,
         }
     }
 }
@@ -217,6 +223,21 @@ impl SandboxBuilder {
         self
     }
 
+    /// Runs at most `max` documents at once: [`Sandbox::open`] waits while `max` documents of this
+    /// sandbox are open, and a document frees its place when it is dropped.
+    ///
+    /// Each document's [`Limits::memory_bytes`] caps its own memory, so this bounds the memory
+    /// all of them take together.
+    /// The wait counts against the waiting document's [`Limits::timeout`], and its
+    /// [`Limits::cancel`] ends it, so an open that waits too long fails with [`Error::Timeout`]
+    /// or [`Error::Cancelled`].
+    /// A thread that opens a document while it holds `max` of them open waits until its timeout.
+    #[must_use]
+    pub fn max_open_documents(mut self, max: NonZeroUsize) -> Self {
+        self.max_open_documents = Some(max);
+        self
+    }
+
     /// Compiles the module, or loads it from the cache, and starts the epoch thread.
     ///
     /// # Errors
@@ -229,6 +250,7 @@ impl SandboxBuilder {
             #[cfg(feature = "cache")]
             cache,
             fallback_font,
+            max_open_documents,
         } = self;
         #[cfg(feature = "cache")]
         config.cache(match cache {
@@ -254,6 +276,7 @@ impl SandboxBuilder {
             pre,
             ticker,
             fallback_font,
+            slots: max_open_documents.map(slots::Slots::new),
         })
     }
 }
