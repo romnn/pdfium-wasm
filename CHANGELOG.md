@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.3.0
+
 - **Whether a sandbox caches compiled code.** `Sandbox::cache_status` returns the cache
   directory, `Off` for `cache(None)`, or why wasmtime's default cache could not be set up, such as
   a cache directory that a read-only filesystem keeps from being created.
