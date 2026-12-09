@@ -3,10 +3,10 @@
 use super::{CancelToken, Error};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// How often a waiting open checks its cancel token, which no slot being freed would wake it for.
-const CANCEL_POLL: Duration = Duration::from_millis(10);
+/// Cancelling does not wake waiters, so a waiter checks its token this often.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 /// The documents open in one sandbox, and how many may be.
 pub(super) struct Slots {
@@ -27,17 +27,12 @@ impl Slots {
         })
     }
 
-    /// Takes a slot, waiting while all are taken, until `deadline` or until `cancel` is
-    /// triggered.
+    /// Takes a slot, waiting while all are taken, until `cancel` is triggered.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Timeout`] past the deadline and [`Error::Cancelled`] once cancelled.
-    pub(super) fn take(
-        self: &Arc<Self>,
-        deadline: Option<Instant>,
-        cancel: &CancelToken,
-    ) -> Result<Slot, Error> {
+    /// Returns [`Error::Cancelled`] once cancelled.
+    pub(super) fn take(self: &Arc<Self>, cancel: &CancelToken) -> Result<Slot, Error> {
         // The count is only ever incremented or decremented under the lock, so a panic elsewhere
         // cannot leave it inconsistent.
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
@@ -45,17 +40,9 @@ impl Slots {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            let wait = match deadline {
-                Some(deadline) => deadline
-                    .checked_duration_since(Instant::now())
-                    .filter(|left| !left.is_zero())
-                    .ok_or(Error::Timeout)?
-                    .min(CANCEL_POLL),
-                None => CANCEL_POLL,
-            };
             (open, _) = self
                 .freed
-                .wait_timeout(open, wait)
+                .wait_timeout(open, CANCEL_POLL)
                 .unwrap_or_else(PoisonError::into_inner);
         }
         *open += 1;
@@ -66,7 +53,7 @@ impl Slots {
 impl Drop for Slot {
     fn drop(&mut self) {
         let mut open = self.0.open.lock().unwrap_or_else(PoisonError::into_inner);
-        *open = open.saturating_sub(1);
+        *open -= 1;
         self.0.freed.notify_one();
     }
 }

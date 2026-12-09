@@ -235,15 +235,13 @@ impl Document {
             .ok()
             .filter(|len| usize::try_from(*len).is_ok_and(|len| len < cap))
             .ok_or(Error::MemoryLimit { cap })?;
-        // The document's time starts now, so waiting for a place counts against it.
-        let started = Instant::now();
-        let deadline = started.checked_add(limits.timeout);
+        // The document's time starts once it has its place, so waiting does not count against it.
         let slot = sandbox
             .slots
             .as_ref()
-            .map(|slots| slots.take(deadline, &limits.cancel))
+            .map(|slots| slots.take(&limits.cancel))
             .transpose()?;
-        let mut document = Self::instantiate(sandbox, limits, started)?;
+        let mut document = Self::instantiate(sandbox, limits)?;
         document.slot = slot;
         let opened = document.call(|store, f| {
             let buffer = f.malloc.call(&mut *store, len)?;
@@ -282,10 +280,10 @@ impl Document {
         Ok(document)
     }
 
-    /// Instantiates the module and initializes pdfium, with no document open yet, for a document
-    /// whose time started at `now`.
-    fn instantiate(sandbox: &Sandbox, limits: Limits, now: Instant) -> Result<Self, Error> {
+    /// Instantiates the module and initializes pdfium, with no document open yet.
+    fn instantiate(sandbox: &Sandbox, limits: Limits) -> Result<Self, Error> {
         let pre = &sandbox.pre;
+        let now = Instant::now();
         let cap = limits.memory_bytes;
         let mut store = Store::new(
             pre.module().engine(),
@@ -952,8 +950,7 @@ mod tests {
     #[test]
     fn a_trap_inside_pdfium_fails_alone() -> eyre::Result<()> {
         let sandbox = Sandbox::new()?;
-        let mut document =
-            Document::instantiate(&sandbox, Limits::default(), std::time::Instant::now())?;
+        let mut document = Document::instantiate(&sandbox, Limits::default())?;
         let result = document.call(|store, f| f.test_trap.call(store, ()));
         assert!(
             matches!(
@@ -965,8 +962,7 @@ mod tests {
             "{result:?}"
         );
         assert!(matches!(document.call(|_, _| Ok(())), Err(Error::Poisoned)));
-        let mut next =
-            Document::instantiate(&sandbox, Limits::default(), std::time::Instant::now())?;
+        let mut next = Document::instantiate(&sandbox, Limits::default())?;
         assert!(next.call(|_, _| Ok(())).is_ok());
         Ok(())
     }

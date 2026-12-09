@@ -198,8 +198,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .cache(None)
         // Draws CJK text in fonts a document does not embed, which pdfium has no font for.
         .fallback_font(font)
-        // At most one open document per CPU; `open` waits for a free place, so the documents'
-        // memory caps add up to a known total.
+        // At most one open document per CPU; `open` waits for a free place, so the open
+        // documents' memory stays within that many memory caps.
         .max_open_documents(std::thread::available_parallelism()?)
         .build()?;
     Ok(())

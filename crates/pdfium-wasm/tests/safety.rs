@@ -111,7 +111,8 @@ fn a_call_budget_does_not_run_between_calls() -> eyre::Result<()> {
     Ok(())
 }
 
-/// A sandbox bounded to one open document makes a second open wait until the first is dropped.
+/// A sandbox bounded to one open document makes a second open wait until the first is dropped,
+/// and the time it waits does not count against the second document's timeout.
 #[test]
 fn a_bounded_sandbox_waits_for_a_free_place() -> eyre::Result<()> {
     let sandbox = Sandbox::builder()
@@ -119,17 +120,21 @@ fn a_bounded_sandbox_waits_for_a_free_place() -> eyre::Result<()> {
         .build()?;
     let bytes = fixture("text.pdf")?;
     let first = sandbox.open(&bytes, limits(256 * MIB, Duration::from_secs(60)))?;
+    let (starting, second_starting) = mpsc::channel();
     let (opened, second_opened) = mpsc::channel();
     std::thread::scope(|scope| -> eyre::Result<()> {
-        scope.spawn(move || {
+        scope.spawn(|| {
+            starting.send(()).ok();
+            // Waits longer than this timeout, which starts only once the document has its place.
             let result = sandbox
-                .open(&bytes, limits(256 * MIB, Duration::from_secs(60)))
+                .open(&bytes, limits(256 * MIB, Duration::from_millis(300)))
                 .map(|mut document| document.page_count());
             opened.send(result).ok();
         });
+        second_starting.recv()?;
         assert!(
             second_opened
-                .recv_timeout(Duration::from_millis(300))
+                .recv_timeout(Duration::from_millis(600))
                 .is_err(),
             "the second document opened while the first was open"
         );
@@ -140,21 +145,14 @@ fn a_bounded_sandbox_waits_for_a_free_place() -> eyre::Result<()> {
     })
 }
 
-/// An open that waits for a place still ends at its document's deadline, or when cancelled.
+/// An open that waits for a place ends when it is cancelled.
 #[test]
-fn a_waiting_open_ends_at_its_deadline_or_cancellation() -> eyre::Result<()> {
+fn a_waiting_open_ends_when_cancelled() -> eyre::Result<()> {
     let sandbox = Sandbox::builder()
         .max_open_documents(NonZeroUsize::MIN)
         .build()?;
     let bytes = fixture("text.pdf")?;
     let _open = sandbox.open(&bytes, limits(256 * MIB, Duration::from_secs(60)))?;
-
-    let timeout = Duration::from_millis(300);
-    let started = Instant::now();
-    let result = sandbox.open(&bytes, limits(256 * MIB, timeout));
-    assert!(matches!(result, Err(Error::Timeout)), "{:?}", result.err());
-    assert!(started.elapsed() >= timeout && started.elapsed() < timeout + SLACK);
-
     let cancel = CancelToken::default();
     let limits = Limits {
         cancel: cancel.clone(),
@@ -173,6 +171,34 @@ fn a_waiting_open_ends_at_its_deadline_or_cancellation() -> eyre::Result<()> {
         "{:?}",
         result.err()
     );
+    Ok(())
+}
+
+/// An open that fails gives its place back, so the next one does not wait for it.
+#[test]
+fn a_failed_open_gives_its_place_back() -> eyre::Result<()> {
+    let sandbox = Sandbox::builder()
+        .max_open_documents(NonZeroUsize::MIN)
+        .build()?;
+    let result = sandbox.open(b"not a pdf", limits(256 * MIB, Duration::from_secs(60)));
+    assert!(
+        matches!(result, Err(Error::Open { .. })),
+        "{:?}",
+        result.err()
+    );
+    // A place the failed open kept would make this open wait until the canceller fires.
+    let cancel = CancelToken::default();
+    let limits = Limits {
+        cancel: cancel.clone(),
+        ..limits(256 * MIB, Duration::from_secs(60))
+    };
+    // Left running: cancelling a document that is open already changes nothing here.
+    std::thread::spawn(move || {
+        std::thread::sleep(SLACK);
+        cancel.cancel();
+    });
+    let opened = sandbox.open(&fixture("text.pdf")?, limits).map(|_| ());
+    assert!(opened.is_ok(), "{:?}", opened.err());
     Ok(())
 }
 

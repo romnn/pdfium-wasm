@@ -119,6 +119,8 @@ impl Sandbox {
     ///
     /// Returns [`Error::Password`] or [`Error::Open`] when pdfium cannot open the document, and
     /// the limit errors when opening it hits one; see [`Error`].
+    /// Returns [`Error::Cancelled`] when cancelled while waiting for a place in a sandbox that
+    /// bounds its open documents; see [`SandboxBuilder::max_open_documents`].
     pub fn open(&self, bytes: &[u8], limits: Limits) -> Result<Document, Error> {
         Document::open(self, bytes, None, limits)
     }
@@ -226,12 +228,12 @@ impl SandboxBuilder {
     /// Runs at most `max` documents at once: [`Sandbox::open`] waits while `max` documents of this
     /// sandbox are open, and a document frees its place when it is dropped.
     ///
-    /// Each document's [`Limits::memory_bytes`] caps its own memory, so this bounds the memory
-    /// all of them take together.
-    /// The wait counts against the waiting document's [`Limits::timeout`], and its
-    /// [`Limits::cancel`] ends it, so an open that waits too long fails with [`Error::Timeout`]
-    /// or [`Error::Cancelled`].
-    /// A thread that opens a document while it holds `max` of them open waits until its timeout.
+    /// With each document capped at [`Limits::memory_bytes`], the open documents' linear memory
+    /// stays within `max` times the largest cap; the host's copies of their output come on top.
+    /// A document's [`Limits::timeout`] starts once it has its place, so waiting does not count
+    /// against it, and its [`Limits::cancel`] ends the wait with [`Error::Cancelled`].
+    /// A thread that opens a document while it holds `max` of them open waits until that
+    /// document is cancelled.
     #[must_use]
     pub fn max_open_documents(mut self, max: NonZeroUsize) -> Self {
         self.max_open_documents = Some(max);
