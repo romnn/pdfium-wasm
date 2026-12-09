@@ -404,7 +404,8 @@ mod tests {
     #[test]
     fn keeps_why_the_default_cache_is_unavailable() -> std::io::Result<()> {
         // A directory under a regular file can never be created.
-        let file = std::env::temp_dir().join(format!("pdfium-wasm-cache-{}", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("pdfium-wasm-no-cache-{}", std::process::id()));
         std::fs::write(&file, b"")?;
         let mut config = wasmtime::CacheConfig::new();
         config.with_directory(file.join("wasmtime"));
