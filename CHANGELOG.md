@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.2.1
+
 - **Opening with a password.** `Sandbox::open_with_password` opens an encrypted PDF with its
   user or owner password; `MODULE` exports it as `pw_open_password`.
 - **Text runs.** `Document::page_text_segments` returns pdfium's text runs, as pdfium-render's
