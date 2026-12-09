@@ -1,0 +1,19 @@
+Drops the font subsetter from saving, so the module does not link HarfBuzz's subsetter (1.3 MB).
+It subsets fonts added through the edit API, only when FPDF_SUBSET_NEW_FONTS is passed; the
+shim's pw_copy_pages adds no fonts and passes no flags.
+
+diff --git a/core/fpdfapi/edit/cpdf_creator.cpp b/core/fpdfapi/edit/cpdf_creator.cpp
+index d82b41f..f7d68ea 100644
+--- a/core/fpdfapi/edit/cpdf_creator.cpp
++++ b/core/fpdfapi/edit/cpdf_creator.cpp
+@@ -201,10 +201,6 @@ bool CPDF_Creator::WriteOldObjs() {
+ 
+ bool CPDF_Creator::WriteNewObjs() {
+   std::map<uint32_t, RetainPtr<const CPDF_Object>> font_obj_overrides;
+-  if (subset_new_fonts_) {
+-    CPDF_FontSubsetter subsetter(document_);
+-    font_obj_overrides = subsetter.GenerateObjectOverrides(new_obj_num_array_);
+-  }
+   for (size_t i = cur_obj_num_; i < new_obj_num_array_.size(); ++i) {
+     uint32_t objnum = new_obj_num_array_[i];
+     RetainPtr<const CPDF_Object> obj = document_->GetIndirectObject(objnum);

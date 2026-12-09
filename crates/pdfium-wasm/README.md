@@ -20,8 +20,9 @@
     /></a>
 </p>
 
-`pdfium-wasm` reads text from and renders pages of untrusted PDFs with pdfium, Google's PDF library,
-compiled to WebAssembly and run in [wasmtime](https://wasmtime.dev).
+`pdfium-wasm` reads text and character boxes from, renders pages of and copies page ranges out of
+untrusted PDFs with pdfium, Google's PDF library, compiled to WebAssembly and run in
+[wasmtime](https://wasmtime.dev).
 Every document gets its own instance with a memory cap, a deadline and a cancel token, so a PDF
 that loops, allocates without end or crashes pdfium fails alone.
 
@@ -35,8 +36,8 @@ Good for:
 
 Not for:
 
-- **Editing, filling forms or saving PDFs.** It opens, extracts text and renders; use
-  [pdfium-render](https://crates.io/crates/pdfium-render) for the rest of pdfium's API.
+- **Editing or filling forms.** It reads, renders and copies pages into a new PDF, but changes no
+  page; use [pdfium-render](https://crates.io/crates/pdfium-render) for the rest of pdfium's API.
 - **The lowest latency on one document.** Every request [Performance](#performance) measures took
   longer than with native pdfium.
 - **JavaScript or XFA forms.** The module is built without V8 and XFA.
@@ -95,6 +96,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 144 DPI, scaled down to fit 2048 pixels on the longer side.
     let image = document.render_page(0, 144, 2048)?;
     println!("{} x {} RGBA pixels", image.width, image.height);
+
+    // Each character's box in page coordinates, and the visible box and rotation that map it
+    // onto the render.
+    let chars = document.page_chars(0, 100_000)?;
+    let geometry = document.page_geometry(0)?;
+    println!("{} characters, turned {}°", chars.len(), geometry.rotation_degrees);
+
+    // The first two pages as a PDF of their own, failing past 64 MiB.
+    let chunk = document.copy_pages(0, 2, 64 * 1024 * 1024)?;
+    std::fs::write("report-1-2.pdf", chunk)?;
     Ok(())
 }
 ```

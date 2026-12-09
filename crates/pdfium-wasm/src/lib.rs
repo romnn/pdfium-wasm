@@ -27,6 +27,9 @@
 /// - **`pdfium_host`:** `fallback_font_size() -> i32` and `fallback_font_read(buffer, len) -> i32`,
 ///   which hand pdfium a font for CJK text a document does not embed.
 ///   A host without one returns `0` from the first.
+///   `copy_write(data, len) -> i32` receives the PDF `pw_copy_pages` saves, in pieces, and
+///   returns `0` to take a piece, `1` to refuse the copy as too large, `2` when the host is out of
+///   memory, or any other value to fail the copy.
 ///
 /// To read a document, a host:
 ///
@@ -49,7 +52,8 @@ cfg_select! {
         /// [`Error::Crashed`]'s trap.
         pub use wasmtime;
         pub use runtime::{
-            CancelToken, Document, Error, Limits, PageSize, RenderedPage, Sandbox,
+            CancelToken, Document, Error, Limits, PageChar, PageGeometry, PageRect, PageSize,
+            RenderedPage, Sandbox,
             SandboxBuilder,
         };
     }

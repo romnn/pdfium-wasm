@@ -1,5 +1,5 @@
 //! Everything the module can call outside itself: stderr into a bounded buffer, the clocks,
-//! an empty environment, and the bytes of the host's fallback font.
+//! an empty environment, the bytes of the host's fallback font, and the PDF a page copy saves.
 //!
 //! The module imports no WASI call that opens a path, and no file descriptor besides the standard
 //! streams exists, so it has no file system, network or environment.
@@ -15,6 +15,11 @@ const ERRNO_FAULT: i32 = 21;
 const ERRNO_INVAL: i32 = 28;
 const ERRNO_SPIPE: i32 = 70;
 const ENOSYS: i32 = 52;
+
+/// `copy_write`'s answers; the shim's `PW_COPY_*`.
+const COPY_TOO_LARGE: i32 = 1;
+const COPY_NO_MEMORY: i32 = 2;
+const COPY_FAULT: i32 = -1;
 
 /// How much of the module's stdout and stderr is kept, for diagnostics.
 const MAX_OUTPUT: usize = 16 * 1024;
@@ -82,7 +87,40 @@ pub(crate) fn define(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             }
         },
     )?;
+    linker.func_wrap("pdfium_host", "copy_write", copy_write)?;
     Ok(())
+}
+
+/// Appends the `len` bytes at `at` to the PDF `pw_copy_pages` is saving, unless they would take
+/// it past the caller's `max_bytes`.
+fn copy_write(mut caller: Caller<'_, State>, at: i32, len: i32) -> i32 {
+    let Some(memory) = memory(&mut caller) else {
+        return COPY_FAULT;
+    };
+    let (data, state) = memory.data_and_store_mut(&mut caller);
+    let (Some(copy), Some(bytes)) = (state.copy.as_mut(), slice(data, offset(at), offset(len)))
+    else {
+        return COPY_FAULT;
+    };
+    if bytes.len() > copy.max.saturating_sub(copy.bytes.len()) {
+        return COPY_TOO_LARGE;
+    }
+    // Doubles as a Vec does, but never past the limit, so the host holds at most `max` bytes.
+    let needed = copy.bytes.len() + bytes.len();
+    if needed > copy.bytes.capacity() {
+        let capacity = needed
+            .max(copy.bytes.capacity().saturating_mul(2))
+            .min(copy.max);
+        if copy
+            .bytes
+            .try_reserve_exact(capacity - copy.bytes.len())
+            .is_err()
+        {
+            return COPY_NO_MEMORY;
+        }
+    }
+    copy.bytes.extend_from_slice(bytes);
+    0
 }
 
 /// Keeps what the module writes to stdout or stderr, up to [`MAX_OUTPUT`] bytes.
