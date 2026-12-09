@@ -56,6 +56,8 @@ cfg_select! {
             CancelToken, DisplayRect, Document, Error, Limits, PageChar, PageGeometry, PageRect,
             PageSize, PageWord, RenderedPage, Sandbox, SandboxBuilder, TextSegment,
         };
+        #[cfg(feature = "cache")]
+        pub use runtime::CacheStatus;
     }
     _ => {}
 }

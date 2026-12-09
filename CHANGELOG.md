@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Whether a sandbox caches compiled code.** `Sandbox::cache_status` returns the cache
+  directory, `Off` for `cache(None)`, or why wasmtime's default cache could not be set up, such as
+  a cache directory that a read-only filesystem keeps from being created.
+
 - **Breaking: a time limit on each call.** `Limits::call_timeout` bounds one call, such as
   rendering a page, within the document's `timeout`, so a long session can keep one document open
   and still give each page a short budget; a call past it fails with the new `Error::CallTimeout`.
