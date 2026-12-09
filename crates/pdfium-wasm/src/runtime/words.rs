@@ -56,7 +56,7 @@ impl Word {
     fn push(&mut self, unicode: char, bounds: Option<PageRect>) {
         self.text.push(unicode);
         if let Some(glyph) = bounds {
-            self.bounds = Some(self.bounds.map_or(glyph, |word| union(word, glyph)));
+            self.bounds = Some(self.bounds.map_or(glyph, |word| word.union(glyph)));
             if unicode.is_alphanumeric() {
                 self.last_glyph = Some(glyph);
             }
@@ -73,15 +73,6 @@ impl Word {
     }
 }
 
-fn union(a: PageRect, b: PageRect) -> PageRect {
-    PageRect {
-        left: a.left.min(b.left),
-        bottom: a.bottom.min(b.bottom),
-        right: a.right.max(b.right),
-        top: a.top.max(b.top),
-    }
-}
-
 /// Whether the alphanumeric glyph at `next` is a marker that sits raised or lowered beside the
 /// alphanumeric glyph at `previous`, or the glyph after such a marker: noticeably smaller, off
 /// its baseline and centre, still overlapping it vertically, and close to it horizontally.
@@ -93,7 +84,7 @@ fn is_marker_boundary(previous: PageRect, next: PageRect) -> bool {
     const MIN_VERTICAL_OVERLAP: f32 = 0.10;
     const GAP: std::ops::RangeInclusive<f32> = -0.35..=1.0;
 
-    let (previous_height, next_height) = (previous.top - previous.bottom, next.top - next.bottom);
+    let (previous_height, next_height) = (previous.height(), next.height());
     let taller = previous_height.max(next_height);
     let shorter = previous_height.min(next_height);
     if taller <= f32::EPSILON || shorter / taller > MAX_SIZE_RATIO {

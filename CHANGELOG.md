@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`PageRect` helpers.** `width`, `height`, `union`, `expand` and `does_overlap`, as
+  pdfium-embed's `Rect` has them.
 - **Words with their boxes.** `Document::page_words` groups a page's characters into words, each
   with the box around its glyphs, and splits off raised or lowered markers such as footnote
   numbers stored right after their word.

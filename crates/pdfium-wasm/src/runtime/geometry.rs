@@ -15,6 +15,49 @@ pub struct PageRect {
 }
 
 impl PageRect {
+    /// The width in points, or 0 when `right` is left of `left`.
+    #[must_use]
+    pub fn width(self) -> f32 {
+        (self.right - self.left).max(0.0)
+    }
+
+    /// The height in points, or 0 when `top` is below `bottom`.
+    #[must_use]
+    pub fn height(self) -> f32 {
+        (self.top - self.bottom).max(0.0)
+    }
+
+    /// Whether this rectangle and `other` share an area; touching edges do not count.
+    #[must_use]
+    pub fn does_overlap(self, other: Self) -> bool {
+        self.left < other.right
+            && self.right > other.left
+            && self.bottom < other.top
+            && self.top > other.bottom
+    }
+
+    /// The smallest rectangle that holds both this one and `other`.
+    #[must_use]
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            bottom: self.bottom.min(other.bottom),
+            right: self.right.max(other.right),
+            top: self.top.max(other.top),
+        }
+    }
+
+    /// This rectangle grown by `margin` on every side, or shrunk by a negative one.
+    #[must_use]
+    pub fn expand(self, margin: f32) -> Self {
+        Self {
+            left: self.left - margin,
+            bottom: self.bottom - margin,
+            right: self.right + margin,
+            top: self.top + margin,
+        }
+    }
+
     /// Whether every edge, the width and the height are finite, and the rectangle has an area.
     fn is_proper(self) -> bool {
         let Self {
@@ -165,6 +208,36 @@ mod tests {
         assert_eq!(point(90), Some((0.75, 0.25)));
         assert_eq!(point(180), Some((0.75, 0.75)));
         assert_eq!(point(270), Some((0.25, 0.75)));
+    }
+
+    /// Width and height clamp an inverted rectangle to 0, and overlap needs a shared area.
+    #[test]
+    fn measures_and_combines_rectangles() {
+        let a = PageRect {
+            left: 0.0,
+            bottom: 0.0,
+            right: 10.0,
+            top: 20.0,
+        };
+        let touching = PageRect {
+            left: 10.0,
+            right: 15.0,
+            ..a
+        };
+        assert_eq!((a.width(), a.height()), (10.0, 20.0));
+        assert_eq!(PageRect { left: 12.0, ..a }.width(), 0.0);
+        assert!(!a.does_overlap(touching));
+        assert!(a.expand(0.5).does_overlap(touching));
+        assert_eq!(a.union(touching), PageRect { right: 15.0, ..a });
+        assert_eq!(
+            a.expand(-1.0),
+            PageRect {
+                left: 1.0,
+                bottom: 1.0,
+                right: 9.0,
+                top: 19.0
+            }
+        );
     }
 
     #[test]

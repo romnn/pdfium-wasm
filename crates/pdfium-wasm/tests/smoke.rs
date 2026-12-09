@@ -253,12 +253,7 @@ fn maps_character_boxes_onto_renders() -> eyre::Result<()> {
             .into_iter()
             .filter(|c| c.unicode.is_some_and(char::is_alphanumeric))
             .map(|c| c.bounds)
-            .reduce(|a, b| PageRect {
-                left: a.left.min(b.left),
-                bottom: a.bottom.min(b.bottom),
-                right: a.right.max(b.right),
-                top: a.top.max(b.top),
-            })
+            .reduce(PageRect::union)
             .ok_or_else(|| eyre::eyre!("page {page} has no text"))?;
         let shown = geometry
             .normalized_rect(text)
