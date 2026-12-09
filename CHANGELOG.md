@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- **Text runs.** `Document::page_text_segments` returns the rectangles pdfium merges a line's
-  characters of one font into, each with its text, as pdfium-render's text segments; `MODULE`
-  exports them as `pw_page_segments`.
+- **Text runs.** `Document::page_text_segments` returns pdfium's text runs, as pdfium-render's
+  text segments: the rectangle around each stretch of one text object's characters, with the text
+  inside it. `MODULE` exports them as `pw_page_segments`.
 - **`PageRect` helpers.** `width`, `height`, `union`, `expand` and `does_overlap`, as
   pdfium-embed's `Rect` has them.
 - **Words with their boxes.** `Document::page_words` groups a page's characters into words, each

@@ -13,12 +13,9 @@ const PW_ERR_TEXT_TOO_LONG: i32 = -4;
 const PW_ERR_ALLOC: i32 = -5;
 const PW_ERR_TOO_LARGE: i32 = -7;
 
-/// The bytes of one record `pw_page_chars` or `pw_page_segments` writes: four `f32`s and a
-/// `u32`.
+/// The bytes of every record the shim writes, a character, a text run or a page's geometry: five
+/// four-byte words.
 const RECORD_BYTES: usize = 20;
-
-/// The bytes `pw_page_geometry` writes: four `f32`s and an `i32`.
-const GEOMETRY_BYTES: usize = 20;
 
 /// The bytes in linear memory for out-parameters, enough for `pw_page_geometry`'s.
 const SCRATCH_BYTES: u32 = 20;
@@ -144,11 +141,11 @@ pub struct PageSize {
     pub height_pts: f32,
 }
 
-/// One text run of a page: the rectangle pdfium merges the characters of a line that share a font
-/// into, and the text inside it.
+/// One text run of a page: the rectangle around a stretch of consecutive characters from one text
+/// object, such as one `Tj` in the content stream, and the text inside that rectangle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextSegment {
-    /// The text inside the run's rectangle.
+    /// The text inside the run's rectangle, which includes any other text the rectangle covers.
     pub text: String,
     /// The run's rectangle, in page coordinates.
     pub bounds: PageRect,
@@ -496,19 +493,22 @@ impl Document {
         }
     }
 
-    /// The page's text runs, in pdfium's order: the rectangles pdfium merges the characters of a
-    /// line that share a font into, each with the text inside it, as pdfium-render's text
-    /// segments are.
+    /// The page's text runs, in pdfium's order, as pdfium-render's text segments are: the
+    /// rectangle around each stretch of consecutive characters from one text object, such as one
+    /// `Tj` in the content stream, with the text inside it.
+    /// Generated spaces and line breaks, and glyphs without a size, are in no run's rectangle.
     ///
     /// The page's characters are counted before anything is copied, so a page with more than
     /// `max_chars` fails without the host allocating its runs.
-    /// Runs that overlap can repeat characters, so their texts together may hold at most about
-    /// four times `max_chars` characters.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Page`] when the page does not exist, [`Error::TextTooLong`] when it has
-    /// more text than `max_chars` allows, and [`Error::Text`] when pdfium cannot read it.
+    /// Returns [`Error::Page`] when the page does not exist, and [`Error::Text`] when pdfium
+    /// cannot read it.
+    /// Returns [`Error::TextTooLong`] when it has more than `max_chars` characters, or when its
+    /// runs' texts together hold more than 4 × `max_chars` + 2 UTF-16 units, which a page of
+    /// overlapping runs reaches with fewer characters, since each run's text holds the others';
+    /// a larger `max_chars` reads such a page.
     pub fn page_text_segments(
         &mut self,
         page: u32,
@@ -576,7 +576,7 @@ impl Document {
             let code = f
                 .page_geometry
                 .call(&mut *store, (handle, index, scratch))?;
-            let mut bytes = [0u8; GEOMETRY_BYTES];
+            let mut bytes = [0u8; RECORD_BYTES];
             f.memory
                 .read(&*store, usize::try_from(scratch)?, &mut bytes)?;
             if code != 0 {

@@ -108,7 +108,8 @@ struct PageChar {
 static_assert(sizeof(PageChar) == 20);
 
 // One text run of a page, as pw_page_segments writes it: its rectangle in page coordinates and
-// the length of its text in UTF-16 units, which follows all the records.
+// the length of its text in UTF-16 units, which follows all the records. Like PageChar, it is
+// five four-byte words.
 struct PageSegment {
   float left;
   float bottom;
@@ -282,14 +283,14 @@ int32_t pw_page_chars(int32_t handle, int32_t index, int32_t max_chars, uint32_t
   return result;
 }
 
-// The page's text runs, in pdfium's order: the rectangles pdfium merges the characters of a line
-// that share a font into (FPDFText_CountRects, FPDFText_GetRect), each with the text inside it
-// (FPDFText_GetBoundedText), as pdfium-render's text segments are.
+// The page's text runs, in pdfium's order: the rectangle around each stretch of consecutive
+// characters from one text object, such as one Tj (FPDFText_CountRects, FPDFText_GetRect), each
+// with the text inside it (FPDFText_GetBoundedText), as pdfium-render's text segments are.
 // Writes a malloc'd buffer to `out[0]`, holding `out[1]` PageSegment records followed by their
 // texts, `out[2]` UTF-16 units in all.
 // Fails with PW_ERR_TEXT_TOO_LONG, before it allocates the buffer, when the page has more than
-// `max_chars` characters or its runs more than 4 * `max_chars` + 2 units of text, which runs that
-// overlap can repeat.
+// `max_chars` characters, or its runs' texts together more than 4 * `max_chars` + 2 units, which
+// overlapping runs reach with fewer characters, since each holds the others' text.
 PW_EXPORT("pw_page_segments")
 int32_t pw_page_segments(int32_t handle, int32_t index, int32_t max_chars, uint32_t* out) {
   FPDF_PAGE page = FPDF_LoadPage(AsDocument(handle)->doc, index);
@@ -309,8 +310,11 @@ int32_t pw_page_segments(int32_t handle, int32_t index, int32_t max_chars, uint3
                                                             sizeof(PageSegment))))) {
     result = PW_ERR_ALLOC;
   } else {
+    // Overlapping runs can repeat characters, so their texts can outgrow the page's characters
+    // many times over; counting stops as soon as they pass the limit.
+    const uint64_t limit = 4 * static_cast<uint64_t>(max_chars) + 2;
     uint64_t units = 0;
-    for (int i = 0; i < count; ++i) {
+    for (int i = 0; i < count && units <= limit; ++i) {
       double left = 0, top = 0, right = 0, bottom = 0;
       FPDFText_GetRect(text, i, &left, &top, &right, &bottom);
       PageSegment& segment = segments[i];
@@ -321,11 +325,14 @@ int32_t pw_page_segments(int32_t handle, int32_t index, int32_t max_chars, uint3
       segment.units = length > 0 ? static_cast<uint32_t>(length) : 0;
       units += segment.units;
     }
-    uint64_t records = static_cast<uint64_t>(count) * sizeof(PageSegment);
+    // Two more bytes keep a page without runs from asking malloc for nothing, which may return
+    // null.
+    const uint64_t size = static_cast<uint64_t>(count) * sizeof(PageSegment) + units * 2 + 2;
+    const size_t records = static_cast<size_t>(count) * sizeof(PageSegment);
     unsigned char* buffer = nullptr;
-    if (units > 4 * static_cast<uint64_t>(max_chars) + 2) {
+    if (units > limit || size > SIZE_MAX) {
       result = PW_ERR_TEXT_TOO_LONG;
-    } else if (!(buffer = static_cast<unsigned char*>(malloc(records + units * 2 + 2)))) {
+    } else if (!(buffer = static_cast<unsigned char*>(malloc(static_cast<size_t>(size))))) {
       result = PW_ERR_ALLOC;
     } else {
       // Each run's text goes after the records, and its record keeps how much was written.
