@@ -191,6 +191,62 @@ fn copies_a_page_range() -> eyre::Result<()> {
     Ok(())
 }
 
+/// A PDF of one page whose content stream is `bytes` of noise, which pdfium cannot compress
+/// much when it saves a copy.
+fn noise_pdf(bytes: usize) -> Vec<u8> {
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let content: Vec<u8> = (0..bytes)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            b'!' + state.to_le_bytes()[0] % 90
+        })
+        .collect();
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    let objects: [&[u8]; 3] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+    ];
+    for (number, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend(format!("{} 0 obj\n", number + 1).bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend(b"\nendobj\n");
+    }
+    offsets.push(pdf.len());
+    pdf.extend(format!("4 0 obj\n<< /Length {bytes} >>\nstream\n").bytes());
+    pdf.extend(content);
+    pdf.extend(b"\nendstream\nendobj\n");
+    let xref = pdf.len();
+    pdf.extend(b"xref\n0 5\n0000000000 65535 f \n");
+    for offset in offsets {
+        pdf.extend(format!("{offset:010} 00000 n \n").bytes());
+    }
+    pdf.extend(format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes());
+    pdf
+}
+
+/// pdfium streams a copy to the host, so the instance needs the same memory whatever limit the
+/// host holds the copy to.
+#[test]
+fn a_copy_needs_no_memory_for_its_limit() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let pdf = noise_pdf(8 * 1024 * 1024);
+    let copy_with = |max_bytes: Option<usize>| -> eyre::Result<(usize, usize)> {
+        let mut document = sandbox.open(&pdf, Limits::default())?;
+        let copy = document.copy_pages(0, 1, max_bytes.unwrap_or(usize::MAX))?;
+        Ok((copy.len(), document.memory_bytes()))
+    };
+    let (len, unbounded) = copy_with(None)?;
+    assert!(len > 4 * 1024 * 1024, "the copy compressed to {len} bytes");
+    let (_, exact) = copy_with(Some(len))?;
+    assert_eq!(exact, unbounded);
+    Ok(())
+}
+
 /// The pages of an encrypted document copy out decrypted, into a PDF without encryption.
 #[test]
 fn copies_pages_out_of_an_encrypted_document() -> eyre::Result<()> {
