@@ -15,7 +15,7 @@ pub struct PageRect {
 }
 
 impl PageRect {
-    /// Whether every edge is finite and the rectangle has an area.
+    /// Whether every edge, the width and the height are finite, and the rectangle has an area.
     fn is_proper(self) -> bool {
         let Self {
             left,
@@ -23,7 +23,11 @@ impl PageRect {
             right,
             top,
         } = self;
-        [left, bottom, right, top].into_iter().all(f32::is_finite) && left < right && bottom < top
+        [left, bottom, right, top, right - left, top - bottom]
+            .into_iter()
+            .all(f32::is_finite)
+            && left < right
+            && bottom < top
     }
 }
 
@@ -152,15 +156,15 @@ mod tests {
         }
     }
 
-    /// The visible box's bottom-left corner lands in the shown page's bottom-left, then turns with
-    /// the page.
+    /// A point a quarter across and a quarter down the unturned visible box turns with the page,
+    /// which tells each turn from a mirror.
     #[test]
-    fn maps_a_corner_through_every_quarter_turn() {
-        let corner = |rotation| turned(rotation).normalized_point(100.0, 200.0);
-        assert_eq!(corner(0), Some((0.0, 1.0)));
-        assert_eq!(corner(90), Some((0.0, 0.0)));
-        assert_eq!(corner(180), Some((1.0, 0.0)));
-        assert_eq!(corner(270), Some((1.0, 1.0)));
+    fn maps_a_point_through_every_quarter_turn() {
+        let point = |rotation| turned(rotation).normalized_point(150.0, 500.0);
+        assert_eq!(point(0), Some((0.25, 0.25)));
+        assert_eq!(point(90), Some((0.75, 0.25)));
+        assert_eq!(point(180), Some((0.75, 0.75)));
+        assert_eq!(point(270), Some((0.25, 0.75)));
     }
 
     #[test]
@@ -197,6 +201,16 @@ mod tests {
         assert_eq!(empty.normalized_rect(VISIBLE), None);
         assert_eq!(turned(45).normalized_point(150.0, 300.0), None);
         assert_eq!(turned(0).normalized_point(f32::NAN, 300.0), None);
+        let unbounded = PageGeometry {
+            visible_box: PageRect {
+                left: -3e38,
+                bottom: -3e38,
+                right: 3e38,
+                top: 3e38,
+            },
+            rotation_degrees: 0,
+        };
+        assert_eq!(unbounded.normalized_point(0.0, 0.0), None);
         let outside = PageRect {
             left: 400.0,
             bottom: 200.0,

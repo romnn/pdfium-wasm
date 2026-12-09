@@ -126,7 +126,7 @@ fn bounds_page_chars() -> eyre::Result<()> {
     Ok(())
 }
 
-/// geometry.pdf's page inherits a crop box that reaches past its media box, and turns a
+/// geometry.pdf's first page inherits a crop box that reaches past its media box, and turns a
 /// quarter clockwise.
 #[test]
 fn reads_page_geometry() -> eyre::Result<()> {
@@ -169,16 +169,14 @@ fn reads_page_geometry() -> eyre::Result<()> {
 fn ink_box(rendered: &RenderedPage) -> Option<DisplayRect> {
     let pixel = |n: usize| u16::try_from(n).ok().map(f32::from);
     let width = usize::try_from(rendered.width).ok()?;
+    let height = usize::try_from(rendered.height).ok()?;
     let (pixels, _) = rendered.rgba.as_chunks::<4>();
-    let (mut ink, mut any) = (
-        DisplayRect {
-            left: f32::INFINITY,
-            top: f32::INFINITY,
-            right: f32::NEG_INFINITY,
-            bottom: f32::NEG_INFINITY,
-        },
-        false,
-    );
+    let mut ink = DisplayRect {
+        left: f32::INFINITY,
+        top: f32::INFINITY,
+        right: f32::NEG_INFINITY,
+        bottom: f32::NEG_INFINITY,
+    };
     for (index, [red, ..]) in pixels.iter().enumerate() {
         if *red < 128 {
             let (x, y) = (pixel(index % width)?, pixel(index / width)?);
@@ -188,14 +186,10 @@ fn ink_box(rendered: &RenderedPage) -> Option<DisplayRect> {
                 right: ink.right.max(x + 1.0),
                 bottom: ink.bottom.max(y + 1.0),
             };
-            any = true;
         }
     }
-    let (w, h) = (
-        pixel(usize::try_from(rendered.width).ok()?)?,
-        pixel(usize::try_from(rendered.height).ok()?)?,
-    );
-    any.then(|| DisplayRect {
+    let (w, h) = (pixel(width)?, pixel(height)?);
+    ink.left.is_finite().then(|| DisplayRect {
         left: ink.left / w,
         top: ink.top / h,
         right: ink.right / w,
