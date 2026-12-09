@@ -73,7 +73,8 @@ step "build libpdfium.a"
 
 step "link pdfium.wasm"
 mkdir -p "$OUT"
-COMMON=(-O2 -sSUPPORT_LONGJMP=wasm -sWASM_LEGACY_EXCEPTIONS=0 ${SIMD_FLAGS[@]+"${SIMD_FLAGS[@]}"})
+# LTO at -O3, which also runs wasm-opt at -O3 (decision 5).
+COMMON=(-O3 -flto -sSUPPORT_LONGJMP=wasm -sWASM_LEGACY_EXCEPTIONS=0 ${SIMD_FLAGS[@]+"${SIMD_FLAGS[@]}"})
 em++ "${COMMON[@]}" -I"$SRC" -I"$SRC/public" -c "$ROOT/shim/pdfium_wasm.cc" -o "$OUT/shim.o" -std=c++20 -fno-exceptions
 EXPORTS=$(sed -n 's/^PW_EXPORT("\([a-z_0-9]*\)").*/_\1/p' "$ROOT/shim/pdfium_wasm.cc" | paste -sd, -)
 em++ "${COMMON[@]}" \
