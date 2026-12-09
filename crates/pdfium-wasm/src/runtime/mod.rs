@@ -116,7 +116,9 @@ impl Sandbox {
     /// # Errors
     ///
     /// Returns [`Error::Password`] when `password` opens neither as the user nor as the owner
-    /// password, and otherwise fails as [`Sandbox::open`] does.
+    /// password, even for a PDF whose user password is empty, which [`Sandbox::open`] opens, and
+    /// for any password with a NUL, which pdfium would cut short.
+    /// Otherwise fails as [`Sandbox::open`] does.
     pub fn open_with_password(
         &self,
         bytes: &[u8],

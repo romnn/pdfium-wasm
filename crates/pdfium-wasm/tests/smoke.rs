@@ -512,6 +512,11 @@ fn opens_a_document_with_a_password() -> eyre::Result<()> {
     let mut document =
         sandbox.open_with_password(&fixture("text.pdf")?, "anything", Limits::default())?;
     assert_eq!(document.page_count()?, TEXT_PAGES);
+    // encrypted.pdf's user password is empty: that opens it, and a wrong one does not.
+    let bytes = fixture("encrypted.pdf")?;
+    sandbox.open_with_password(&bytes, "", Limits::default())?;
+    let result = sandbox.open_with_password(&bytes, "wrong", Limits::default());
+    assert!(matches!(result, Err(Error::Password)), "{:?}", result.err());
     Ok(())
 }
 

@@ -240,7 +240,6 @@ impl Document {
                         .malloc
                         .call(&mut *store, u32::try_from(terminated.len())?)?;
                     if at == 0 {
-                        f.free.call(&mut *store, buffer)?;
                         return Err(out_of_memory(store));
                     }
                     f.memory
