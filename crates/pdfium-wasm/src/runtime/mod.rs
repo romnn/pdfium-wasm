@@ -163,7 +163,9 @@ impl Sandbox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CacheStatus {
-    /// Compiled code is cached in `directory`.
+    /// wasmtime caches compiled code in `directory`.
+    /// It checks only that the directory exists, so in one it cannot write to, the sandbox reads
+    /// what is already cached there but caches nothing new, with only a logged warning.
     On {
         /// The cache directory.
         directory: PathBuf,
@@ -214,7 +216,7 @@ enum CacheSetting {
 /// - wasmtime compiles the module with Cranelift on all cores, optimized for speed;
 /// - with the `cache` feature, on by default, wasmtime's cache in the user's cache directory
 ///   (`~/.cache/wasmtime` on Linux) keeps the compiled module between processes, unless that
-///   directory cannot be found or created, which [`Sandbox::cache_status`] reports.
+///   directory cannot be found or created, which `Sandbox::cache_status` reports.
 ///   Without it, every sandbox compiles the module.
 pub struct SandboxBuilder {
     config: wasmtime::Config,

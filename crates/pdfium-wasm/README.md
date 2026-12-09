@@ -53,9 +53,9 @@ A `Sandbox` compiles the 4.1 MB module to native code when wasmtime's cache, in
 `~/.cache/wasmtime` on Linux, holds no copy for this module and wasmtime version.
 A later process loads a compatible cached copy instead; [Performance](#performance) shows how
 long both take.
-Where that directory cannot be created, such as on a read-only root filesystem, the sandbox
-compiles in every process; `Sandbox::cache_status` reports the directory, or why there is none,
-and pointing `XDG_CACHE_HOME` at a writable directory gives it one.
+Where that directory cannot be created or written, such as on a read-only root filesystem, the
+sandbox compiles in every process; `Sandbox::cache_status` reports the directory, or why there is
+none, and on Linux pointing `XDG_CACHE_HOME` at a writable directory gives it one.
 
 The default `cache` feature keeps that cache, and links Zstandard to compress it.
 Without it, every `Sandbox` compiles the module, which in a release build takes a fraction of a

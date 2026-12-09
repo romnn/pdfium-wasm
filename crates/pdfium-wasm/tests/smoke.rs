@@ -592,7 +592,7 @@ fn builds_a_sandbox_without_a_cache() -> eyre::Result<()> {
 fn reports_its_cache_directory() -> eyre::Result<()> {
     let directory = std::env::temp_dir().join(format!("pdfium-wasm-cache-{}", std::process::id()));
     std::fs::create_dir_all(&directory)?;
-    // wasmtime reports the directory without symlinks, such as macOS's `/var` for `/private/var`.
+    // wasmtime reports the canonical path, such as `/private/var` for macOS's `/var`.
     let directory = directory.canonicalize()?;
     let mut config = pdfium_wasm::wasmtime::CacheConfig::new();
     config.with_directory(&directory);
@@ -603,7 +603,8 @@ fn reports_its_cache_directory() -> eyre::Result<()> {
         .build()?;
     let status = sandbox.cache_status().clone();
     drop(sandbox);
-    std::fs::remove_dir_all(&directory)?;
+    // Best effort: wasmtime's cache worker may still be writing to the directory.
+    std::fs::remove_dir_all(&directory).ok();
     assert_eq!(status, CacheStatus::On { directory });
     Ok(())
 }
