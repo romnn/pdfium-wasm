@@ -199,4 +199,48 @@ mod tests {
         chars.push(glyph('*', 36.5, 4.0, 105.0, 6.0));
         assert_eq!(texts(&group(&chars)), ["Total*"]);
     }
+
+    /// Each of the marker's conditions alone keeps a smaller glyph in its word: a size close to
+    /// its predecessor's, a baseline or centre near its predecessor's, no vertical overlap with
+    /// it, or a gap too wide.
+    #[test]
+    fn keeps_a_glyph_that_misses_any_marker_condition() {
+        let after_total = |marker: PageChar| {
+            let mut chars = line("Total", 0.0);
+            chars.push(marker);
+            group(&chars)
+        };
+        for (why, marker) in [
+            ("size ratio 0.9", glyph('3', 30.5, 5.0, 105.0, 9.0)),
+            ("baseline offset 0.05", glyph('3', 30.5, 4.0, 99.5, 6.0)),
+            ("centre offset 0.1", glyph('3', 30.5, 4.0, 103.0, 6.0)),
+            ("no overlap", glyph('3', 30.5, 4.0, 112.0, 6.0)),
+            ("gap 1.5", glyph('3', 45.0, 4.0, 105.0, 6.0)),
+            ("gap -0.5", glyph('3', 25.0, 4.0, 105.0, 6.0)),
+        ] {
+            assert_eq!(texts(&after_total(marker)), ["Total3"], "{why}");
+        }
+        // Lowered rather than raised splits as well.
+        assert_eq!(
+            texts(&after_total(glyph('3', 30.5, 4.0, 97.0, 6.0))),
+            ["Total", "3"]
+        );
+    }
+
+    /// The marker is measured against the last letter or digit of its own word: a period in
+    /// between, much smaller than a marker, does not stand in for it, and a word after whitespace
+    /// starts with nothing to measure against.
+    #[test]
+    fn measures_a_marker_against_its_own_words_last_letter() {
+        let mut chars = line("Total", 0.0);
+        chars.push(glyph('.', 30.0, 2.0, 100.0, 1.5));
+        chars.push(glyph('3', 32.5, 4.0, 105.0, 6.0));
+        assert_eq!(texts(&group(&chars)), ["Total.", "3"]);
+
+        // Measured against the "l" before the space, the raised "3" would split off the "(".
+        let mut chars = line("Total ", 0.0);
+        chars.push(glyph('(', 36.0, 3.0, 100.0, 10.0));
+        chars.push(glyph('3', 39.5, 4.0, 105.0, 6.0));
+        assert_eq!(texts(&group(&chars)), ["Total", "(3"]);
+    }
 }
