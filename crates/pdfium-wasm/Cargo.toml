@@ -12,17 +12,18 @@ categories = ["text-processing", "multimedia::images", "wasm"]
 include = ["/src", "/module", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [features]
-default = ["runtime"]
+default = ["runtime", "cache"]
 # The sandbox: runs the module in wasmtime. Without it the crate holds only the module, `MODULE`,
 # for another WebAssembly runtime.
 runtime = ["dep:wasmtime", "dep:thiserror"]
+# Keeps the compiled module in wasmtime's cache between processes, which links Zstandard. Without
+# it, every `Sandbox` compiles the module.
+cache = ["runtime", "wasmtime/cache"]
 
 [dependencies]
 thiserror = { workspace = true, optional = true }
-# `gc` carries the exception references setjmp/longjmp compile to; `cache` keeps compiled code
-# between runs.
+# `gc` carries the exception references setjmp/longjmp compile to.
 wasmtime = { workspace = true, optional = true, features = [
-  "cache",
   "cranelift",
   "gc",
   "gc-drc",

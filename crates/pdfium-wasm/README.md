@@ -53,6 +53,16 @@ A `Sandbox` compiles the 3.8 MB module to native code when wasmtime's cache, in
 A later process loads a compatible cached copy instead; [Performance](#performance) shows how
 long both take.
 
+The default `cache` feature keeps that cache, and links Zstandard to compress it.
+Without it, every `Sandbox` compiles the module, which in a release build takes a fraction of a
+second on many cores and a few seconds on one.
+A debug build compiles about ten times slower unless its profile optimizes Cranelift, as
+`[profile.dev.package.cranelift-codegen]` with `opt-level = 3` does:
+
+```bash
+cargo add pdfium-wasm --no-default-features --features runtime
+```
+
 For another WebAssembly runtime, pick one:
 
 ```bash

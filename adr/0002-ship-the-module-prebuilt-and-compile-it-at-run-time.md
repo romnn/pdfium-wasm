@@ -21,6 +21,8 @@ build machine's CPU features, and would need the `unsafe` `Module::deserialize`.
 - With `runtime`, `Sandbox` compiles the module with Cranelift on all cores, for the CPU it runs
   on, and wasmtime's cache keeps the result in the user's cache directory.
   `SandboxBuilder::cache` moves or disables the cache.
+  [Decision 4](0004-the-compiled-module-cache-is-a-default-feature.md) makes the cache a default
+  feature of its own.
 - Each release attaches `pdfium.wasm` and its notices for hosts outside Rust.
 
 ## Consequences
