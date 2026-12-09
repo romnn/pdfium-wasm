@@ -52,8 +52,8 @@ cfg_select! {
         /// [`Error::Crashed`]'s trap.
         pub use wasmtime;
         pub use runtime::{
-            CancelToken, Document, Error, Limits, PageChar, PageGeometry, PageRect, PageSize,
-            RenderedPage, Sandbox,
+            CancelToken, DisplayRect, Document, Error, Limits, PageChar, PageGeometry, PageRect,
+            PageSize, RenderedPage, Sandbox,
             SandboxBuilder,
         };
     }

@@ -4,30 +4,42 @@
 << /Type /Catalog /Pages 2 0 R >>
 endobj
 2 0 obj
-<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 612 792] /CropBox [-10 60 500 800] >>
+<< /Type /Pages /Kids [5 0 R 6 0 R 7 0 R 8 0 R] /Count 4 /MediaBox [0 0 612 792] /CropBox [-10 60 500 800] >>
 endobj
 3 0 obj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
 endobj
 4 0 obj
-<< /Type /Page /Parent 2 0 R /Rotate 90 /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
-endobj
-5 0 obj
 <<  /Length 40 >>
 stream
 BT /F1 20 Tf 100 600 Td (Geometry) Tj ET
 endstream
 endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /Rotate 90 /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /Rotate 0 /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /Rotate 180 /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /Rotate 270 /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
 xref
-0 6
+0 9
 0000000000 65535 f 
 0000000015 00000 n 
 0000000064 00000 n 
-0000000171 00000 n 
-0000000268 00000 n 
-0000000381 00000 n 
+0000000189 00000 n 
+0000000286 00000 n 
+0000000377 00000 n 
+0000000490 00000 n 
+0000000602 00000 n 
+0000000716 00000 n 
 trailer
-<< /Size 6 /Root 1 0 R >>
+<< /Size 9 /Root 1 0 R >>
 startxref
-472
+830
 %%EOF

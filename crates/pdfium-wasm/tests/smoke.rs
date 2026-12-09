@@ -5,7 +5,9 @@ mod common;
 use color_eyre::eyre::{self, WrapErr as _};
 use common::{TEXT_PAGES, fixture, read_text_fixture};
 use pdfium_wasm::wasmtime::OptLevel;
-use pdfium_wasm::{Error, Limits, MODULE, PageGeometry, PageRect, PageSize, Sandbox};
+use pdfium_wasm::{
+    DisplayRect, Error, Limits, MODULE, PageGeometry, PageRect, PageSize, RenderedPage, Sandbox,
+};
 
 #[test]
 fn the_module_is_webassembly() {
@@ -159,6 +161,86 @@ fn reads_page_geometry() -> eyre::Result<()> {
         document.page_geometry(TEXT_PAGES),
         Err(Error::Page { page: 3 })
     ));
+    Ok(())
+}
+
+/// The box around a render's dark pixels, as fractions of its width and height.
+/// A render is at most 16 384 pixels on a side, so its pixel coordinates fit `u16`.
+fn ink_box(rendered: &RenderedPage) -> Option<DisplayRect> {
+    let pixel = |n: usize| u16::try_from(n).ok().map(f32::from);
+    let width = usize::try_from(rendered.width).ok()?;
+    let (pixels, _) = rendered.rgba.as_chunks::<4>();
+    let (mut ink, mut any) = (
+        DisplayRect {
+            left: f32::INFINITY,
+            top: f32::INFINITY,
+            right: f32::NEG_INFINITY,
+            bottom: f32::NEG_INFINITY,
+        },
+        false,
+    );
+    for (index, [red, ..]) in pixels.iter().enumerate() {
+        if *red < 128 {
+            let (x, y) = (pixel(index % width)?, pixel(index / width)?);
+            ink = DisplayRect {
+                left: ink.left.min(x),
+                top: ink.top.min(y),
+                right: ink.right.max(x + 1.0),
+                bottom: ink.bottom.max(y + 1.0),
+            };
+            any = true;
+        }
+    }
+    let (w, h) = (
+        pixel(usize::try_from(rendered.width).ok()?)?,
+        pixel(usize::try_from(rendered.height).ok()?)?,
+    );
+    any.then(|| DisplayRect {
+        left: ink.left / w,
+        top: ink.top / h,
+        right: ink.right / w,
+        bottom: ink.bottom / h,
+    })
+}
+
+/// On each of geometry.pdf's pages, turned by every quarter turn, the text's box mapped onto the
+/// shown page lands where its render has the text's ink.
+#[test]
+fn maps_character_boxes_onto_renders() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(&fixture("geometry.pdf")?, Limits::default())?;
+    for (page, rotation) in [(0, 90), (1, 0), (2, 180), (3, 270)] {
+        let geometry = document.page_geometry(page)?;
+        assert_eq!(geometry.rotation_degrees, rotation);
+        let text = document
+            .page_chars(page, 1000)?
+            .into_iter()
+            .filter(|c| c.unicode.is_some_and(char::is_alphanumeric))
+            .map(|c| c.bounds)
+            .reduce(|a, b| PageRect {
+                left: a.left.min(b.left),
+                bottom: a.bottom.min(b.bottom),
+                right: a.right.max(b.right),
+                top: a.top.max(b.top),
+            })
+            .ok_or_else(|| eyre::eyre!("page {page} has no text"))?;
+        let shown = geometry
+            .normalized_rect(text)
+            .ok_or_else(|| eyre::eyre!("page {page}: the text is not shown"))?;
+        let ink = ink_box(&document.render_page(page, 144, 4096)?)
+            .ok_or_else(|| eyre::eyre!("page {page} rendered no ink"))?;
+        // Glyph boxes hug the ink to within a pixel or two at 144 DPI.
+        let edges = [
+            (shown.left, ink.left),
+            (shown.top, ink.top),
+            (shown.right, ink.right),
+            (shown.bottom, ink.bottom),
+        ];
+        assert!(
+            edges.iter().all(|(a, b)| (a - b).abs() < 0.002),
+            "page {page}, turned {rotation}: shown {shown:?}, ink {ink:?}"
+        );
+    }
     Ok(())
 }
 

@@ -97,11 +97,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let image = document.render_page(0, 144, 2048)?;
     println!("{} x {} RGBA pixels", image.width, image.height);
 
-    // Each character's box in page coordinates, and the visible box and rotation that map it
-    // onto the render.
-    let chars = document.page_chars(0, 100_000)?;
+    // Each character's box in page coordinates, mapped onto the render: cropped, turned, and
+    // as fractions of its width and height from its top-left corner.
     let geometry = document.page_geometry(0)?;
-    println!("{} characters, turned {}°", chars.len(), geometry.rotation_degrees);
+    for c in document.page_chars(0, 100_000)? {
+        if let (Some(unicode), Some(shown)) = (c.unicode, geometry.normalized_rect(c.bounds)) {
+            let (x, y) = (shown.left * image.width as f32, shown.top * image.height as f32);
+            println!("{unicode:?} at pixel ({x:.0}, {y:.0})");
+        }
+    }
 
     // The first two pages as a PDF of their own, failing past 64 MiB.
     let chunk = document.copy_pages(0, 2, 64 * 1024 * 1024)?;
