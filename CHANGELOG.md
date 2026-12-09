@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Words with their boxes.** `Document::page_words` groups a page's characters into words, each
+  with the box around its glyphs, and splits off raised or lowered markers such as footnote
+  numbers stored right after their word.
+
 - **Page coordinates mapped onto the shown page.** `PageGeometry::normalized_point` and
   `PageGeometry::normalized_rect` crop, turn and normalize a point or box, such as a character's,
   to where it lands on a render, and return `None` for a page that shows nothing.

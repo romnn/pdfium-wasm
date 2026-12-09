@@ -164,6 +164,48 @@ fn reads_page_geometry() -> eyre::Result<()> {
     Ok(())
 }
 
+/// Words are what whitespace separates, each boxed around its own glyphs, and a raised footnote
+/// marker stored right after its word is a word of its own.
+#[test]
+fn groups_characters_into_words() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(&fixture("text.pdf")?, Limits::default())?;
+    let words = document.page_words(0, 100_000)?;
+    let text = document.page_text(0, 100_000)?;
+    assert_eq!(
+        words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>(),
+        text.split_whitespace().collect::<Vec<_>>()
+    );
+    for word in &words {
+        assert!(
+            word.bounds.right > word.bounds.left && word.bounds.top > word.bounds.bottom,
+            "{word:?}"
+        );
+    }
+    // The title, 24 pt from (72, 700), is the first word's line.
+    let first = words
+        .first()
+        .map(|word| (word.text.as_str(), word.bounds.left));
+    assert!(
+        first.is_some_and(|(text, left)| text == "pdfium-wasm" && (72.0..74.0).contains(&left)),
+        "{first:?}"
+    );
+
+    let mut document = sandbox.open(&fixture("words.pdf")?, Limits::default())?;
+    let words = document.page_words(0, 1000)?;
+    assert_eq!(
+        words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Income", "Total", "3", "and", "Tax", "4"]
+    );
+    Ok(())
+}
+
 /// The box around a render's dark pixels, as fractions of its width and height.
 /// A render is at most 16 384 pixels on a side, so its pixel coordinates fit `u16`.
 fn ink_box(rendered: &RenderedPage) -> Option<DisplayRect> {
