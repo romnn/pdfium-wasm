@@ -130,6 +130,9 @@ let limits = Limits {
     // How long the document may take, from opening it to its last call.
     timeout: Duration::from_secs(10),
 
+    // How long one call, such as rendering a page, may take; the time between calls is free.
+    call_timeout: Some(Duration::from_secs(2)),
+
     // `cancel.cancel()` from any thread stops the running call at its next 2 ms epoch tick.
     cancel: cancel.clone(),
 };

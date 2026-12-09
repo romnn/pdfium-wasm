@@ -73,8 +73,9 @@ pub enum Error {
         /// The document's [`Limits::memory_bytes`](crate::Limits::memory_bytes).
         cap: usize,
     },
-    /// The document ran past its [`Limits::timeout`](crate::Limits::timeout).
-    #[error("the document ran past its deadline")]
+    /// The document ran past its [`Limits::timeout`](crate::Limits::timeout), or a call past
+    /// its [`Limits::call_timeout`](crate::Limits::call_timeout).
+    #[error("the document or its call ran past its deadline")]
     Timeout,
     /// The document's [`CancelToken`](crate::CancelToken) was triggered.
     #[error("the document was cancelled")]

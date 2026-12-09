@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Breaking: a time limit on each call.** `Limits::call_timeout` bounds one call, such as
+  rendering a page, within the document's `timeout`, so a long session can keep one document open
+  and still give each page a short budget. `Limits` gains the field, so a struct literal without
+  `..` needs `call_timeout: None`.
+
 ## v0.2.1
 
 - **Opening with a password.** `Sandbox::open_with_password` opens an encrypted PDF with its

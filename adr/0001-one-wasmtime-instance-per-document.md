@@ -26,7 +26,8 @@ pdfium runs as a WASI module in wasmtime, with one `Store` and instance per docu
   The host's copies of a page's text, characters and pixels, and of copied pages, come on top,
   bounded by the caller's `max_chars`, `max_edge` and `max_bytes`.
 - **Time:** an epoch thread ticks every 2 ms, and the epoch callback stops the instance past
-  `Limits::timeout` or once its `CancelToken` is set; calls check both before and after running.
+  `Limits::timeout`, past the running call's `Limits::call_timeout`, or once its `CancelToken` is
+  set; calls check all three before and after running.
 - **Failure:** a trap, deadline, cancellation or failed allocation poisons that document alone;
   every later call on it fails with `Error::Poisoned`.
 - **Capabilities:** the module can reach no file system, network or environment variable.
