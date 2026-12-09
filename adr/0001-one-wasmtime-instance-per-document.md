@@ -23,15 +23,16 @@ pdfium runs as a WASI module in wasmtime, with one `Store` and instance per docu
 
 - **Memory:** a `ResourceLimiter` traps any growth of the instance's linear memory past
   `Limits::memory_bytes`.
-  The host's copies of a page's text and pixels come on top, bounded by the caller's
-  `max_chars` and `max_edge`.
+  The host's copies of a page's text, characters and pixels, and of copied pages, come on top,
+  bounded by the caller's `max_chars`, `max_edge` and `max_bytes`.
 - **Time:** an epoch thread ticks every 2 ms, and the epoch callback stops the instance past
   `Limits::timeout` or once its `CancelToken` is set; calls check both before and after running.
 - **Failure:** a trap, deadline, cancellation or failed allocation poisons that document alone;
   every later call on it fails with `Error::Poisoned`.
 - **Capabilities:** the module can reach no file system, network or environment variable.
   Its imports, in `src/runtime/imports.rs`, write to a bounded output buffer, read the clock, see
-  an empty environment, fail every directory call, and read the optional fallback font.
+  an empty environment, fail every directory call, read the optional fallback font, and hand the
+  host the PDF a page copy saves.
 
 Documents share the compiled module, the epoch thread and the fallback font's bytes, and no
 pdfium state, so they run concurrently with no process-wide lock.

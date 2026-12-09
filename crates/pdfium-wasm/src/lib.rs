@@ -27,6 +27,8 @@
 /// - **`pdfium_host`:** `fallback_font_size() -> i32` and `fallback_font_read(buffer, len) -> i32`,
 ///   which hand pdfium a font for CJK text a document does not embed.
 ///   A host without one returns `0` from the first.
+///   `copy_write(data, len) -> i32` receives the PDF `pw_copy_pages` saves, in pieces, and
+///   returns `0`, or `1` to refuse it as too large.
 ///
 /// To read a document, a host:
 ///

@@ -11,6 +11,8 @@
 - **Character boxes, page geometry and page-range copies.** `Document::page_chars` returns each
   character with its box, `Document::page_geometry` a page's visible box and rotation, and
   `Document::copy_pages` a range of pages as a new PDF, each bounded like the other calls.
+  `MODULE` exports them as `pw_page_chars`, `pw_page_geometry` and `pw_copy_pages`, and imports
+  `pdfium_host.copy_write`, which a host outside this crate must now provide.
 
 ## v0.1.0
 

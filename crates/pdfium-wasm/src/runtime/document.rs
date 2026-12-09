@@ -14,7 +14,10 @@ const PW_ERR_TOO_LARGE: i32 = -7;
 /// The bytes of one character `pw_page_chars` writes: its code point and four `f32`s.
 const PAGE_CHAR_BYTES: usize = 20;
 
-/// The bytes in linear memory for out-parameters: `pw_page_geometry`'s five `f32`s.
+/// The bytes `pw_page_geometry` writes: four `f32`s and an `i32`.
+const GEOMETRY_BYTES: usize = 20;
+
+/// The bytes in linear memory for out-parameters, enough for `pw_page_geometry`'s.
 const SCRATCH_BYTES: u32 = 20;
 
 /// pdfium's `FPDF_ERR_PASSWORD`.
@@ -32,6 +35,16 @@ pub(super) struct State {
     /// What the module wrote to stdout and stderr.
     pub(super) output: Vec<u8>,
     pub(super) fallback_font: Option<Arc<[u8]>>,
+    /// The PDF `pw_copy_pages` is saving, while it runs.
+    pub(super) copy: Option<CopySink>,
+}
+
+/// The PDF the module streams to the host through `pdfium_host.copy_write`, so that it never
+/// sits in linear memory.
+pub(super) struct CopySink {
+    pub(super) bytes: Vec<u8>,
+    /// The caller's `max_bytes`, which the copy may not grow past.
+    pub(super) max: usize,
 }
 
 impl State {
@@ -108,7 +121,7 @@ struct Exports {
     page_text: TypedFunc<(i32, i32, i32, u32), i32>,
     page_chars: TypedFunc<(i32, i32, i32, u32), i32>,
     page_geometry: TypedFunc<(i32, i32, u32), i32>,
-    copy_pages: TypedFunc<(i32, i32, i32, u32, u32), i32>,
+    copy_pages: TypedFunc<(i32, i32, i32), i32>,
     render: TypedFunc<(i32, i32, i32, i32, u32), i32>,
     bitmap_destroy: TypedFunc<i32, ()>,
     #[cfg_attr(
@@ -250,6 +263,7 @@ impl Document {
                 interrupted: None,
                 output: Vec::new(),
                 fallback_font: sandbox.fallback_font.clone(),
+                copy: None,
             },
         );
         store.limiter(|state| &mut state.limiter);
@@ -451,8 +465,9 @@ impl Document {
     ///
     /// The characters include the spaces and line breaks pdfium generates between words and
     /// lines, and all of the page's text, not only the text inside its visible box.
-    /// The page's characters are counted first, so a page with more than `max_chars` fails
-    /// without the host or the module allocating its characters.
+    /// The page's characters are counted before they are copied, so a page with more than
+    /// `max_chars` fails without the host allocating them; pdfium's own reading of the page is
+    /// bounded by the memory cap.
     ///
     /// # Errors
     ///
@@ -491,6 +506,9 @@ impl Document {
 
     /// The page's visible box and rotation, which map its characters' boxes onto a render of it.
     ///
+    /// A page without a media box has US Letter's, and a crop box that misses the media box
+    /// leaves an empty visible box, all zeros.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Page`] when the page does not exist or pdfium cannot load it.
@@ -501,18 +519,18 @@ impl Document {
             let code = f
                 .page_geometry
                 .call(&mut *store, (handle, index, scratch))?;
-            let mut bytes = [0u8; 20];
+            let mut bytes = [0u8; GEOMETRY_BYTES];
             f.memory
                 .read(&*store, usize::try_from(scratch)?, &mut bytes)?;
             if code != 0 {
                 return Ok(None);
             }
-            let [left, bottom, right, top, turns] = words(&bytes)?;
-            let rotation_degrees = match f32::from_le_bytes(turns) {
-                0.0 => 0,
-                1.0 => 90,
-                2.0 => 180,
-                3.0 => 270,
+            let [left, bottom, right, top, turns] = words(bytes);
+            let rotation_degrees = match i32::from_le_bytes(turns) {
+                0 => 0,
+                1 => 90,
+                2 => 180,
+                3 => 270,
                 turns => {
                     return Err(wasmtime::format_err!(
                         "the module returned a rotation of {turns} quarter turns"
@@ -536,6 +554,8 @@ impl Document {
     ///
     /// The pages keep their content, so text stays text; the new document has none of this one's
     /// outline, form or metadata.
+    /// pdfium streams the PDF to the host as it saves it, so the copy takes no linear memory and
+    /// the host holds at most `max_bytes` of it.
     ///
     /// # Errors
     ///
@@ -548,30 +568,24 @@ impl Document {
         count: u32,
         max_bytes: usize,
     ) -> Result<Vec<u8>, Error> {
-        let (handle, scratch) = (self.handle, self.scratch);
+        let handle = self.handle;
         let range = Error::PageRange { start, count };
         let (Ok(first), Ok(len)) = (i32::try_from(start), i32::try_from(count)) else {
             return Err(range);
         };
-        let limit = u32::try_from(max_bytes).unwrap_or(u32::MAX);
         let bytes = self.call(|store, f| {
-            match f
-                .copy_pages
-                .call(&mut *store, (handle, first, len, limit, scratch))?
-            {
+            store.data_mut().copy = Some(CopySink {
+                bytes: Vec::new(),
+                max: max_bytes,
+            });
+            let code = f.copy_pages.call(&mut *store, (handle, first, len));
+            let copy = store.data_mut().copy.take();
+            match code? {
                 0 => {}
                 PW_ERR_ALLOC => return Err(out_of_memory(store)),
                 code => return Ok(Err(code)),
             }
-            let [buffer, len] = read_pair(store, &f.memory, scratch)?;
-            let len = usize::try_from(len)?;
-            if len > max_bytes {
-                f.free.call(&mut *store, buffer)?;
-                return Ok(Err(PW_ERR_TOO_LARGE));
-            }
-            let bytes = copy_out(store, &f.memory, buffer, len)?;
-            f.free.call(&mut *store, buffer)?;
-            Ok(Ok(bytes))
+            Ok(Ok(copy.map(|copy| copy.bytes).unwrap_or_default()))
         })?;
         match bytes {
             Ok(bytes) => Ok(bytes),
@@ -690,7 +704,7 @@ fn decode_chars(bytes: &[u8]) -> wasmtime::Result<Vec<PageChar>> {
     let mut chars = Vec::new();
     chars.try_reserve_exact(records.len())?;
     for record in records {
-        let [unicode, left, bottom, right, top] = words(record)?;
+        let [unicode, left, bottom, right, top] = words(*record);
         chars.push(PageChar {
             unicode: char::from_u32(u32::from_le_bytes(unicode)),
             bounds: PageRect {
@@ -705,9 +719,36 @@ fn decode_chars(bytes: &[u8]) -> wasmtime::Result<Vec<PageChar>> {
 }
 
 /// Twenty bytes as the five four-byte words the shim wrote.
-fn words(bytes: &[u8; 20]) -> wasmtime::Result<[[u8; 4]; 5]> {
-    let (words, _) = bytes.as_chunks::<4>();
-    Ok(<[[u8; 4]; 5]>::try_from(words)?)
+fn words(bytes: [u8; 20]) -> [[u8; 4]; 5] {
+    let [
+        a0,
+        a1,
+        a2,
+        a3,
+        b0,
+        b1,
+        b2,
+        b3,
+        c0,
+        c1,
+        c2,
+        c3,
+        d0,
+        d1,
+        d2,
+        d3,
+        e0,
+        e1,
+        e2,
+        e3,
+    ] = bytes;
+    [
+        [a0, a1, a2, a3],
+        [b0, b1, b2, b3],
+        [c0, c1, c2, c3],
+        [d0, d1, d2, d3],
+        [e0, e1, e2, e3],
+    ]
 }
 
 /// The two `u32` out-parameters the shim writes at `at`.
