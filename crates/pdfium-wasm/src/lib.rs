@@ -35,6 +35,7 @@
 ///
 /// 1. calls `_initialize`, then `pw_init`, once per instance;
 /// 2. copies the PDF into a buffer from `malloc` and passes it to `pw_open`, which takes it over;
+///    `pw_open_password` does the same with a NUL-terminated password for an encrypted document;
 /// 3. calls `pw_page_count`, `pw_page_text`, `pw_render` and the other exports on the handle;
 /// 4. drops the instance, which frees the document with it.
 ///

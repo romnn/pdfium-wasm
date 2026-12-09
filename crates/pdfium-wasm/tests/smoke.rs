@@ -491,6 +491,35 @@ fn reports_a_document_that_needs_a_password() -> eyre::Result<()> {
     Ok(())
 }
 
+/// password.pdf opens with its user or its owner password, not with a wrong one, and a document
+/// that is not encrypted ignores the password.
+#[test]
+fn opens_a_document_with_a_password() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let bytes = fixture("password.pdf")?;
+    for password in ["user", "owner"] {
+        let mut document = sandbox.open_with_password(&bytes, password, Limits::default())?;
+        assert!(document.is_encrypted()?);
+        assert!(
+            document.page_text(0, 100_000)?.contains("page 1 of 3"),
+            "{password}"
+        );
+    }
+    for wrong in ["", "nope", "user\0"] {
+        let result = sandbox.open_with_password(&bytes, wrong, Limits::default());
+        assert!(matches!(result, Err(Error::Password)), "{wrong:?}");
+    }
+    let mut document =
+        sandbox.open_with_password(&fixture("text.pdf")?, "anything", Limits::default())?;
+    assert_eq!(document.page_count()?, TEXT_PAGES);
+    // encrypted.pdf's user password is empty: that opens it, and a wrong one does not.
+    let bytes = fixture("encrypted.pdf")?;
+    sandbox.open_with_password(&bytes, "", Limits::default())?;
+    let result = sandbox.open_with_password(&bytes, "wrong", Limits::default());
+    assert!(matches!(result, Err(Error::Password)), "{:?}", result.err());
+    Ok(())
+}
+
 #[test]
 fn reports_bytes_that_are_not_a_pdf() -> eyre::Result<()> {
     let sandbox = Sandbox::new()?;

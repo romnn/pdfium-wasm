@@ -106,7 +106,26 @@ impl Sandbox {
     /// Returns [`Error::Password`] or [`Error::Open`] when pdfium cannot open the document, and
     /// the limit errors when opening it hits one; see [`Error`].
     pub fn open(&self, bytes: &[u8], limits: Limits) -> Result<Document, Error> {
-        Document::open(self, bytes, limits)
+        Document::open(self, bytes, None, limits)
+    }
+
+    /// Opens an encrypted PDF with `password`, its user or its owner password, in a new instance
+    /// bounded by `limits`.
+    /// A PDF that is not encrypted opens as with [`Sandbox::open`], whatever the password.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Password`] when `password` opens neither as the user nor as the owner
+    /// password, even for a PDF whose user password is empty, which [`Sandbox::open`] opens, and
+    /// for any password with a NUL, which pdfium would cut short.
+    /// Otherwise fails as [`Sandbox::open`] does.
+    pub fn open_with_password(
+        &self,
+        bytes: &[u8],
+        password: &str,
+        limits: Limits,
+    ) -> Result<Document, Error> {
+        Document::open(self, bytes, Some(password), limits)
     }
 }
 

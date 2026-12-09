@@ -21,8 +21,8 @@ pub enum Error {
         /// handler.
         code: u32,
     },
-    /// The document needs a password to open.
-    #[error("the document needs a password")]
+    /// The document needs a password to open, and none or a wrong one was given.
+    #[error("the document needs a password, and none or a wrong one was given")]
     Password,
     /// The page does not exist.
     #[error("page {page} does not exist")]
