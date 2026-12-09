@@ -53,7 +53,7 @@ cfg_select! {
         pub use wasmtime;
         pub use runtime::{
             CancelToken, DisplayRect, Document, Error, Limits, PageChar, PageGeometry, PageRect,
-            PageSize, RenderedPage, Sandbox,
+            PageSize, PageWord, RenderedPage, Sandbox,
             SandboxBuilder,
         };
     }

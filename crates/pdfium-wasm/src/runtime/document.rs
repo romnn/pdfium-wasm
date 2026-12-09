@@ -1,6 +1,7 @@
 //! One document in its own instance, and the host state behind it.
 
 use super::geometry::{PageGeometry, PageRect};
+use super::words::{self, PageWord};
 use super::{CancelToken, Error, Limits, Sandbox, Ticker};
 use std::sync::Arc;
 use std::time::Instant;
@@ -480,6 +481,21 @@ impl Document {
             Err(PW_ERR_TEXT_TOO_LONG) => Err(Error::TextTooLong { page, max_chars }),
             Err(_) => Err(Error::Text { page }),
         }
+    }
+
+    /// The page's words, in pdfium's text order, each with the box around its glyphs.
+    ///
+    /// Whitespace, and a character that is not a Unicode scalar value, ends a word.
+    /// A raised or lowered marker that is noticeably smaller than the glyph before it, such as a
+    /// footnote number or an exponent stored right after its word, is a word of its own.
+    /// A character pdfium has no box for adds to its word's text but not to its box, and a word
+    /// none of whose characters has a box is left out.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Document::page_chars`] does, which it reads the page with.
+    pub fn page_words(&mut self, page: u32, max_chars: usize) -> Result<Vec<PageWord>, Error> {
+        Ok(words::group(&self.page_chars(page, max_chars)?))
     }
 
     /// The page's visible box and rotation, which map its characters' boxes onto a render of it.
