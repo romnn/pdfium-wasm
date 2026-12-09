@@ -15,6 +15,8 @@ pub use words::PageWord;
 use crate::MODULE;
 use document::State;
 use std::num::NonZeroUsize;
+#[cfg(feature = "cache")]
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -95,6 +97,8 @@ pub struct Sandbox {
     fallback_font: Option<Arc<[u8]>>,
     /// The bound on open documents, if the builder set one.
     slots: Option<Arc<slots::Slots>>,
+    #[cfg(feature = "cache")]
+    cache: CacheStatus,
 }
 
 impl Sandbox {
@@ -111,6 +115,14 @@ impl Sandbox {
     #[must_use]
     pub fn builder() -> SandboxBuilder {
         SandboxBuilder::default()
+    }
+
+    /// Whether the sandbox caches compiled code between processes, and where, or why not.
+    /// Requires the `cache` feature, on by default.
+    #[cfg(feature = "cache")]
+    #[must_use]
+    pub fn cache_status(&self) -> &CacheStatus {
+        &self.cache
     }
 
     /// Opens a PDF in a new instance bounded by `limits`.
@@ -145,6 +157,47 @@ impl Sandbox {
     }
 }
 
+/// Whether a [`Sandbox`] caches compiled code between processes; see
+/// [`Sandbox::cache_status`].
+#[cfg(feature = "cache")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CacheStatus {
+    /// Compiled code is cached in `directory`.
+    On {
+        /// The cache directory.
+        directory: PathBuf,
+    },
+    /// The builder was given no cache, with `SandboxBuilder::cache(None)`.
+    Off,
+    /// wasmtime's default cache could not be set up, so every sandbox compiles the module.
+    /// On a read-only filesystem, pointing `XDG_CACHE_HOME` (Linux) at a writable directory
+    /// gives it one.
+    Unavailable {
+        /// Why, such as a cache directory that could not be found or created.
+        reason: String,
+    },
+}
+
+/// Sets up wasmtime's default cache from `config`, keeping the reason if that fails.
+#[cfg(feature = "cache")]
+fn user_cache(config: wasmtime::CacheConfig) -> (Option<wasmtime::Cache>, CacheStatus) {
+    match wasmtime::Cache::new(config) {
+        Ok(cache) => {
+            let status = CacheStatus::On {
+                directory: cache.directory().clone(),
+            };
+            (Some(cache), status)
+        }
+        Err(err) => (
+            None,
+            CacheStatus::Unavailable {
+                reason: format!("{err:#}"),
+            },
+        ),
+    }
+}
+
 /// Where compiled code is cached between processes.
 #[cfg(feature = "cache")]
 enum CacheSetting {
@@ -161,7 +214,8 @@ enum CacheSetting {
 /// - wasmtime compiles the module with Cranelift on all cores, optimized for speed;
 /// - with the `cache` feature, on by default, wasmtime's cache in the user's cache directory
 ///   (`~/.cache/wasmtime` on Linux) keeps the compiled module between processes, unless that
-///   directory cannot be found. Without it, every sandbox compiles the module.
+///   directory cannot be found or created, which [`Sandbox::cache_status`] reports.
+///   Without it, every sandbox compiles the module.
 pub struct SandboxBuilder {
     config: wasmtime::Config,
     #[cfg(feature = "cache")]
@@ -255,10 +309,18 @@ impl SandboxBuilder {
             max_open_documents,
         } = self;
         #[cfg(feature = "cache")]
-        config.cache(match cache {
-            CacheSetting::UserDefault => wasmtime::Cache::new(wasmtime::CacheConfig::new()).ok(),
-            CacheSetting::Chosen(cache) => cache,
-        });
+        let (cache, cache_status) = match cache {
+            CacheSetting::UserDefault => user_cache(wasmtime::CacheConfig::new()),
+            CacheSetting::Chosen(Some(cache)) => {
+                let status = CacheStatus::On {
+                    directory: cache.directory().clone(),
+                };
+                (Some(cache), status)
+            }
+            CacheSetting::Chosen(None) => (None, CacheStatus::Off),
+        };
+        #[cfg(feature = "cache")]
+        config.cache(cache);
         config.wasm_exceptions(true);
         config.epoch_interruption(true);
         let engine = Engine::new(&config).map_err(|err| setup(&err))?;
@@ -279,6 +341,8 @@ impl SandboxBuilder {
             ticker,
             fallback_font,
             slots: max_open_documents.map(slots::Slots::new),
+            #[cfg(feature = "cache")]
+            cache: cache_status,
         })
     }
 }
@@ -327,5 +391,28 @@ impl Drop for Ticker {
             // The loop cannot panic, and a panicked ticker has nothing left to stop.
             thread.join().unwrap_or_default();
         }
+    }
+}
+
+#[cfg(all(test, feature = "cache"))]
+mod tests {
+    use super::{CacheStatus, user_cache};
+
+    /// A cache directory that cannot be created leaves the sandbox without a cache, and says why.
+    #[test]
+    fn keeps_why_the_default_cache_is_unavailable() -> std::io::Result<()> {
+        // A directory under a regular file can never be created.
+        let file = std::env::temp_dir().join(format!("pdfium-wasm-cache-{}", std::process::id()));
+        std::fs::write(&file, b"")?;
+        let mut config = wasmtime::CacheConfig::new();
+        config.with_directory(file.join("wasmtime"));
+        let (cache, status) = user_cache(config);
+        std::fs::remove_file(&file)?;
+        assert!(cache.is_none());
+        assert!(
+            matches!(&status, CacheStatus::Unavailable { reason } if reason.contains("failed to create cache directory")),
+            "{status:?}"
+        );
+        Ok(())
     }
 }

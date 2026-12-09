@@ -4,6 +4,8 @@ mod common;
 
 use color_eyre::eyre::{self, WrapErr as _};
 use common::{TEXT_PAGES, fixture, read_text_fixture};
+#[cfg(feature = "cache")]
+use pdfium_wasm::CacheStatus;
 use pdfium_wasm::wasmtime::OptLevel;
 use pdfium_wasm::{
     DisplayRect, Error, Limits, MODULE, PageGeometry, PageRect, PageSize, RenderedPage, Sandbox,
@@ -578,7 +580,32 @@ fn builds_a_sandbox_without_a_cache() -> eyre::Result<()> {
     });
     #[cfg(feature = "cache")]
     let builder = builder.cache(None);
-    read_text_fixture(&builder.build()?)
+    let sandbox = builder.build()?;
+    #[cfg(feature = "cache")]
+    assert_eq!(sandbox.cache_status(), &CacheStatus::Off);
+    read_text_fixture(&sandbox)
+}
+
+/// A sandbox reports the cache directory it was given.
+#[cfg(feature = "cache")]
+#[test]
+fn reports_its_cache_directory() -> eyre::Result<()> {
+    let directory = std::env::temp_dir().join(format!("pdfium-wasm-cache-{}", std::process::id()));
+    std::fs::create_dir_all(&directory)?;
+    // wasmtime reports the directory without symlinks, such as macOS's `/var` for `/private/var`.
+    let directory = directory.canonicalize()?;
+    let mut config = pdfium_wasm::wasmtime::CacheConfig::new();
+    config.with_directory(&directory);
+    let sandbox = Sandbox::builder()
+        .cache(Some(
+            pdfium_wasm::wasmtime::Cache::new(config).map_err(|err| eyre::eyre!("{err:#}"))?,
+        ))
+        .build()?;
+    let status = sandbox.cache_status().clone();
+    drop(sandbox);
+    std::fs::remove_dir_all(&directory)?;
+    assert_eq!(status, CacheStatus::On { directory });
+    Ok(())
 }
 
 /// Fuel would trap the first call, since the sandbox supplies none, so it fails at setup.
