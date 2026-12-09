@@ -122,10 +122,13 @@ jobs:
             contents: read
             pages: write
             id-token: write
-        uses: romnn/benchtrail/.github/workflows/pages.yaml@v0.5.3
+        uses: romnn/benchtrail/.github/workflows/pages.yaml@v0.5.5
         with:
             benchmark-data-dir-path: bench
             path: .
+            # Only instructions and guest memory repeat exactly while the code stays the same. Wall
+            # time and RSS vary with the shared runner, and native peak heap flips between two
+            # values, so those three keep their charts but don't count towards the verdicts.
             settings: |
                 {
                   "title": "pdfium-wasm benchmarks",
@@ -133,10 +136,10 @@ jobs:
                   "lineLabel": "{{engine}} ({{cpu}})",
                   "metrics": {
                     "instructions": { "order": 0 },
-                    "heap": { "order": 1 },
+                    "heap": { "order": 1, "stable": false },
                     "guest-memory": { "order": 2 },
-                    "wall": { "order": 3 },
-                    "rss": { "order": 4 }
+                    "wall": { "order": 3, "stable": false },
+                    "rss": { "order": 4, "stable": false }
                   },
                   "dimensions": {
                     "document": { "label": "Document" },
