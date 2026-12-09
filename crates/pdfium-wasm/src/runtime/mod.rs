@@ -2,10 +2,12 @@
 
 mod document;
 mod error;
+mod geometry;
 mod imports;
 
-pub use document::{Document, PageChar, PageGeometry, PageRect, PageSize, RenderedPage};
+pub use document::{Document, PageChar, PageSize, RenderedPage};
 pub use error::Error;
+pub use geometry::{DisplayRect, PageGeometry, PageRect};
 
 use crate::MODULE;
 use document::State;

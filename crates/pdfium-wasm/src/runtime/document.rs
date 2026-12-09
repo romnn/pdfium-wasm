@@ -1,5 +1,6 @@
 //! One document in its own instance, and the host state behind it.
 
+use super::geometry::{PageGeometry, PageRect};
 use super::{CancelToken, Error, Limits, Sandbox, Ticker};
 use std::sync::Arc;
 use std::time::Instant;
@@ -140,19 +141,6 @@ pub struct PageSize {
     pub height_pts: f32,
 }
 
-/// A rectangle in page coordinates: points from the page's origin, with y growing upward.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PageRect {
-    /// The left edge.
-    pub left: f32,
-    /// The bottom edge.
-    pub bottom: f32,
-    /// The right edge.
-    pub right: f32,
-    /// The top edge.
-    pub top: f32,
-}
-
 /// One character of a page's text.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageChar {
@@ -163,16 +151,6 @@ pub struct PageChar {
     /// pdfium generates the spaces and line breaks between words and lines, and their boxes may
     /// be empty.
     pub bounds: PageRect,
-}
-
-/// The part of a page a viewer shows, and how it turns it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PageGeometry {
-    /// The page's crop box intersected with its media box, with boxes inherited from parent
-    /// nodes resolved, in page coordinates before rotation.
-    pub visible_box: PageRect,
-    /// The page's clockwise rotation in degrees: 0, 90, 180 or 270.
-    pub rotation_degrees: u16,
 }
 
 /// A rendered page: `width` x `height` RGBA pixels, rows top to bottom.

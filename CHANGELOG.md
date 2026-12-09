@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Page coordinates mapped onto the shown page.** `PageGeometry::normalized_point` and
+  `PageGeometry::normalized_rect` crop, turn and normalize a point or box, such as a character's,
+  to where it lands on a render, and return `None` for a page that shows nothing.
+
 ## v0.2.0
 
 - **`CancelToken::is_cancelled` is public.** A job that cancels through one clone reads the
