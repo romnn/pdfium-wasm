@@ -122,7 +122,7 @@ jobs:
             contents: read
             pages: write
             id-token: write
-        uses: romnn/benchtrail/.github/workflows/pages.yaml@v0.5.1
+        uses: romnn/benchtrail/.github/workflows/pages.yaml@v0.5.3
         with:
             benchmark-data-dir-path: bench
             path: .
