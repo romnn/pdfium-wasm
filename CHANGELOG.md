@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.2.0
+
 - **`CancelToken::is_cancelled` is public.** A job that cancels through one clone reads the
   cancellation through another, without a second flag of its own.
 - **Breaking: wasmtime's compiled-module cache is the default `cache` feature.** Without it, the
