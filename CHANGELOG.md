@@ -4,8 +4,8 @@
 
 - **Breaking: a time limit on each call.** `Limits::call_timeout` bounds one call, such as
   rendering a page, within the document's `timeout`, so a long session can keep one document open
-  and still give each page a short budget. `Limits` gains the field, so a struct literal without
-  `..` needs `call_timeout: None`.
+  and still give each page a short budget; a call past it fails with the new `Error::CallTimeout`.
+  `Limits` gains the field, so a struct literal without `..` needs `call_timeout: None`.
 
 ## v0.2.1
 

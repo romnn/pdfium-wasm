@@ -57,14 +57,14 @@ impl State {
     fn check_interrupt(&mut self) -> bool {
         if self.interrupted.is_none() {
             let now = Instant::now();
+            let past = |deadline: Option<Instant>| deadline.is_some_and(|deadline| now >= deadline);
+            // The document's deadline wins over the call's, since past it no call can run.
             if self.cancel.is_cancelled() {
                 self.interrupted = Some(Interrupt::Cancelled);
-            } else if [self.deadline, self.call_deadline]
-                .into_iter()
-                .flatten()
-                .any(|deadline| now >= deadline)
-            {
+            } else if past(self.deadline) {
                 self.interrupted = Some(Interrupt::Timeout);
+            } else if past(self.call_deadline) {
+                self.interrupted = Some(Interrupt::CallTimeout);
             }
         }
         self.interrupted.is_some()
@@ -74,6 +74,7 @@ impl State {
 #[derive(Debug, Clone, Copy)]
 enum Interrupt {
     Timeout,
+    CallTimeout,
     Cancelled,
 }
 
@@ -384,6 +385,7 @@ impl Document {
         let error = match (result, state.interrupted, state.limiter.exceeded) {
             (Ok(value), _, false) => return Ok(value),
             (_, Some(Interrupt::Timeout), _) => Error::Timeout,
+            (_, Some(Interrupt::CallTimeout), _) => Error::CallTimeout,
             (_, Some(Interrupt::Cancelled), _) => Error::Cancelled,
             (_, None, true) => Error::MemoryLimit {
                 cap: state.limiter.cap,

@@ -32,8 +32,12 @@ pub struct Limits {
     /// How long the document may take, from opening it to its last call.
     /// A duration too long to add to the current time means no deadline.
     pub timeout: Duration,
-    /// How long one call may take, such as opening the document or rendering a page, within
-    /// [`Limits::timeout`]; `None` bounds each call by the document's timeout alone.
+    /// How long one call into pdfium may take, within [`Limits::timeout`]; `None` bounds each call
+    /// by the document's timeout alone.
+    /// Every method is one call, except opening a document and rendering a page, which are two
+    /// each: initializing pdfium and opening, reading the page's size and rendering.
+    /// The budget applies to every call alike, copying a long page range included.
+    /// A call past it fails with [`Error::CallTimeout`], and the document is unusable after it.
     /// The time between calls does not count, so a long session can keep one document open and
     /// still give each page a short budget.
     pub call_timeout: Option<Duration>,

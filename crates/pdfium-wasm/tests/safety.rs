@@ -87,7 +87,7 @@ fn a_call_past_its_own_deadline_fails_alone() -> eyre::Result<()> {
     let started = Instant::now();
     let result = document.render_page(0, 144, 2048);
     let elapsed = started.elapsed();
-    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+    assert!(matches!(result, Err(Error::CallTimeout)), "{result:?}");
     assert!(document.memory_bytes() > opened, "the render never started");
     assert!(elapsed < call_timeout + SLACK, "stopped after {elapsed:?}");
     assert_poisoned(&mut document);
