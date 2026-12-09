@@ -107,6 +107,17 @@ struct PageChar {
 };
 static_assert(sizeof(PageChar) == 20);
 
+// One text run of a page, as pw_page_segments writes it: its rectangle in page coordinates and
+// the length of its text in UTF-16 units, which follows all the records.
+struct PageSegment {
+  float left;
+  float bottom;
+  float right;
+  float top;
+  uint32_t units;
+};
+static_assert(sizeof(PageSegment) == 20);
+
 // Streams the document pdfium saves to the host, which keeps it outside linear memory.
 // `write` comes first, so the FPDF_FILEWRITE pdfium calls back with is this struct.
 // `status` keeps the host's first refusal: pdfium ignores a failed write in its final flush, so
@@ -264,6 +275,79 @@ int32_t pw_page_chars(int32_t handle, int32_t index, int32_t max_chars, uint32_t
       out[1] = static_cast<uint32_t>(count);
     }
   }
+  if (text) {
+    FPDFText_ClosePage(text);
+  }
+  FPDF_ClosePage(page);
+  return result;
+}
+
+// The page's text runs, in pdfium's order: the rectangles pdfium merges the characters of a line
+// that share a font into (FPDFText_CountRects, FPDFText_GetRect), each with the text inside it
+// (FPDFText_GetBoundedText), as pdfium-render's text segments are.
+// Writes a malloc'd buffer to `out[0]`, holding `out[1]` PageSegment records followed by their
+// texts, `out[2]` UTF-16 units in all.
+// Fails with PW_ERR_TEXT_TOO_LONG, before it allocates the buffer, when the page has more than
+// `max_chars` characters or its runs more than 4 * `max_chars` + 2 units of text, which runs that
+// overlap can repeat.
+PW_EXPORT("pw_page_segments")
+int32_t pw_page_segments(int32_t handle, int32_t index, int32_t max_chars, uint32_t* out) {
+  FPDF_PAGE page = FPDF_LoadPage(AsDocument(handle)->doc, index);
+  if (!page) {
+    return PW_ERR_PAGE;
+  }
+  int32_t result = 0;
+  FPDF_TEXTPAGE text = FPDFText_LoadPage(page);
+  int chars = text ? FPDFText_CountChars(text) : -1;
+  int count = chars < 0 ? 0 : FPDFText_CountRects(text, 0, -1);
+  PageSegment* segments = nullptr;
+  if (chars < 0 || count < 0) {
+    result = PW_ERR_TEXT;
+  } else if (chars > max_chars) {
+    result = PW_ERR_TEXT_TOO_LONG;
+  } else if (!(segments = static_cast<PageSegment*>(calloc(count > 0 ? count : 1,
+                                                            sizeof(PageSegment))))) {
+    result = PW_ERR_ALLOC;
+  } else {
+    uint64_t units = 0;
+    for (int i = 0; i < count; ++i) {
+      double left = 0, top = 0, right = 0, bottom = 0;
+      FPDFText_GetRect(text, i, &left, &top, &right, &bottom);
+      PageSegment& segment = segments[i];
+      segment = {static_cast<float>(left), static_cast<float>(bottom), static_cast<float>(right),
+                 static_cast<float>(top), 0};
+      int length = FPDFText_GetBoundedText(text, segment.left, segment.top, segment.right,
+                                           segment.bottom, nullptr, 0);
+      segment.units = length > 0 ? static_cast<uint32_t>(length) : 0;
+      units += segment.units;
+    }
+    uint64_t records = static_cast<uint64_t>(count) * sizeof(PageSegment);
+    unsigned char* buffer = nullptr;
+    if (units > 4 * static_cast<uint64_t>(max_chars) + 2) {
+      result = PW_ERR_TEXT_TOO_LONG;
+    } else if (!(buffer = static_cast<unsigned char*>(malloc(records + units * 2 + 2)))) {
+      result = PW_ERR_ALLOC;
+    } else {
+      // Each run's text goes after the records, and its record keeps how much was written.
+      auto* cursor = reinterpret_cast<unsigned short*>(buffer + records);
+      uint32_t written = 0;
+      for (int i = 0; i < count; ++i) {
+        PageSegment& segment = segments[i];
+        int length = segment.units == 0
+                         ? 0
+                         : FPDFText_GetBoundedText(text, segment.left, segment.top, segment.right,
+                                                   segment.bottom, cursor + written,
+                                                   static_cast<int>(segment.units));
+        segment.units = length > 0 ? static_cast<uint32_t>(length) : 0;
+        written += segment.units;
+      }
+      memcpy(buffer, segments, records);
+      out[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(buffer));
+      out[1] = static_cast<uint32_t>(count);
+      out[2] = written;
+    }
+  }
+  free(segments);
   if (text) {
     FPDFText_ClosePage(text);
   }

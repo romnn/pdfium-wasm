@@ -6,7 +6,7 @@ mod geometry;
 mod imports;
 mod words;
 
-pub use document::{Document, PageChar, PageSize, RenderedPage};
+pub use document::{Document, PageChar, PageSize, RenderedPage, TextSegment};
 pub use error::Error;
 pub use geometry::{DisplayRect, PageGeometry, PageRect};
 pub use words::PageWord;

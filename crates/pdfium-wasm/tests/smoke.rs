@@ -206,6 +206,59 @@ fn groups_characters_into_words() -> eyre::Result<()> {
     Ok(())
 }
 
+/// pdfium merges each line of text.pdf, set in one font, into one run, whose rectangle holds the
+/// line's characters.
+#[test]
+fn reads_text_runs() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(&fixture("text.pdf")?, Limits::default())?;
+    let segments = document.page_text_segments(0, 100_000)?;
+    let lines: Vec<String> = document
+        .page_text(0, 100_000)?
+        .lines()
+        .map(|line| line.trim().to_owned())
+        .collect();
+    assert_eq!(
+        segments
+            .iter()
+            .map(|segment| segment.text.trim())
+            .collect::<Vec<_>>(),
+        lines
+    );
+    let chars = document.page_chars(0, 100_000)?;
+    for segment in &segments {
+        let PageRect {
+            left,
+            bottom,
+            right,
+            top,
+        } = segment.bounds;
+        assert!((72.0..74.0).contains(&left), "{segment:?}");
+        assert!(right > left && top > bottom, "{segment:?}");
+        // The run starts with a character inside its rectangle.
+        let first = segment.text.trim().chars().next();
+        assert!(
+            chars.iter().any(|c| c.unicode == first
+                && c.bounds.left >= left - 0.5
+                && c.bounds.bottom >= bottom - 0.5
+                && c.bounds.top <= top + 0.5),
+            "{segment:?}"
+        );
+    }
+    assert!(matches!(
+        document.page_text_segments(0, 10),
+        Err(Error::TextTooLong {
+            page: 0,
+            max_chars: 10
+        })
+    ));
+    assert!(matches!(
+        document.page_text_segments(TEXT_PAGES, 10),
+        Err(Error::Page { page: 3 })
+    ));
+    Ok(())
+}
+
 /// The box around a render's dark pixels, as fractions of its width and height.
 /// A render is at most 16 384 pixels on a side, so its pixel coordinates fit `u16`.
 fn ink_box(rendered: &RenderedPage) -> Option<DisplayRect> {

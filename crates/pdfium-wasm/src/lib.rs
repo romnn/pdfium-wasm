@@ -51,11 +51,7 @@ cfg_select! {
         /// The wasmtime this crate runs on, for [`SandboxBuilder::configure`] and
         /// [`Error::Crashed`]'s trap.
         pub use wasmtime;
-        pub use runtime::{
-            CancelToken, DisplayRect, Document, Error, Limits, PageChar, PageGeometry, PageRect,
-            PageSize, PageWord, RenderedPage, Sandbox,
-            SandboxBuilder,
-        };
+        pub use runtime::{CancelToken, DisplayRect, Document, Error, Limits, PageChar, PageGeometry, PageRect, PageSize, PageWord, RenderedPage, Sandbox, SandboxBuilder, TextSegment};
     }
     _ => {}
 }

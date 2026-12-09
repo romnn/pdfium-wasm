@@ -13,8 +13,9 @@ const PW_ERR_TEXT_TOO_LONG: i32 = -4;
 const PW_ERR_ALLOC: i32 = -5;
 const PW_ERR_TOO_LARGE: i32 = -7;
 
-/// The bytes of one character `pw_page_chars` writes: its code point and four `f32`s.
-const PAGE_CHAR_BYTES: usize = 20;
+/// The bytes of one record `pw_page_chars` or `pw_page_segments` writes: four `f32`s and a
+/// `u32`.
+const RECORD_BYTES: usize = 20;
 
 /// The bytes `pw_page_geometry` writes: four `f32`s and an `i32`.
 const GEOMETRY_BYTES: usize = 20;
@@ -122,6 +123,7 @@ struct Exports {
     page_size: TypedFunc<(i32, i32, u32), i32>,
     page_text: TypedFunc<(i32, i32, i32, u32), i32>,
     page_chars: TypedFunc<(i32, i32, i32, u32), i32>,
+    page_segments: TypedFunc<(i32, i32, i32, u32), i32>,
     page_geometry: TypedFunc<(i32, i32, u32), i32>,
     copy_pages: TypedFunc<(i32, i32, i32), i32>,
     render: TypedFunc<(i32, i32, i32, i32, u32), i32>,
@@ -140,6 +142,16 @@ pub struct PageSize {
     pub width_pts: f32,
     /// The height in points.
     pub height_pts: f32,
+}
+
+/// One text run of a page: the rectangle pdfium merges the characters of a line that share a font
+/// into, and the text inside it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextSegment {
+    /// The text inside the run's rectangle.
+    pub text: String,
+    /// The run's rectangle, in page coordinates.
+    pub bounds: PageRect,
 }
 
 /// One character of a page's text.
@@ -276,6 +288,7 @@ impl Document {
             page_size: typed(&instance, &mut store, "pw_page_size")?,
             page_text: typed(&instance, &mut store, "pw_page_text")?,
             page_chars: typed(&instance, &mut store, "pw_page_chars")?,
+            page_segments: typed(&instance, &mut store, "pw_page_segments")?,
             page_geometry: typed(&instance, &mut store, "pw_page_geometry")?,
             copy_pages: typed(&instance, &mut store, "pw_copy_pages")?,
             render: typed(&instance, &mut store, "pw_render")?,
@@ -412,7 +425,7 @@ impl Document {
                 PW_ERR_ALLOC => return Err(out_of_memory(store)),
                 code => return Ok(Err(code)),
             }
-            let [buffer, units] = read_pair(store, &f.memory, scratch)?;
+            let [buffer, units] = read_u32s(store, &f.memory, scratch)?;
             // pdfium writes each character as at most two UTF-16 units, plus at most one
             // separator before it, so more units than that means more characters than allowed.
             if usize::try_from(units)? > max_chars.saturating_mul(4).saturating_add(2) {
@@ -465,18 +478,68 @@ impl Document {
                 PW_ERR_ALLOC => return Err(out_of_memory(store)),
                 code => return Ok(Err(code)),
             }
-            let [buffer, count] = read_pair(store, &f.memory, scratch)?;
+            let [buffer, count] = read_u32s(store, &f.memory, scratch)?;
             let count = usize::try_from(count)?;
             if count > max_chars {
                 f.free.call(&mut *store, buffer)?;
                 return Ok(Err(PW_ERR_TEXT_TOO_LONG));
             }
-            let bytes = copy_out(store, &f.memory, buffer, count * PAGE_CHAR_BYTES)?;
+            let bytes = copy_out(store, &f.memory, buffer, count * RECORD_BYTES)?;
             f.free.call(&mut *store, buffer)?;
             Ok(Ok(decode_chars(&bytes)?))
         })?;
         match chars {
             Ok(chars) => Ok(chars),
+            Err(PW_ERR_PAGE) => Err(Error::Page { page }),
+            Err(PW_ERR_TEXT_TOO_LONG) => Err(Error::TextTooLong { page, max_chars }),
+            Err(_) => Err(Error::Text { page }),
+        }
+    }
+
+    /// The page's text runs, in pdfium's order: the rectangles pdfium merges the characters of a
+    /// line that share a font into, each with the text inside it, as pdfium-render's text
+    /// segments are.
+    ///
+    /// The page's characters are counted before anything is copied, so a page with more than
+    /// `max_chars` fails without the host allocating its runs.
+    /// Runs that overlap can repeat characters, so their texts together may hold at most about
+    /// four times `max_chars` characters.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Page`] when the page does not exist, [`Error::TextTooLong`] when it has
+    /// more text than `max_chars` allows, and [`Error::Text`] when pdfium cannot read it.
+    pub fn page_text_segments(
+        &mut self,
+        page: u32,
+        max_chars: usize,
+    ) -> Result<Vec<TextSegment>, Error> {
+        let (handle, scratch) = (self.handle, self.scratch);
+        let index = page_index(page)?;
+        let limit = i32::try_from(max_chars).unwrap_or(i32::MAX);
+        let segments = self.call(|store, f| {
+            match f
+                .page_segments
+                .call(&mut *store, (handle, index, limit, scratch))?
+            {
+                0 => {}
+                PW_ERR_ALLOC => return Err(out_of_memory(store)),
+                code => return Ok(Err(code)),
+            }
+            let [buffer, count, units] = read_u32s(store, &f.memory, scratch)?;
+            let (count, units) = (usize::try_from(count)?, usize::try_from(units)?);
+            // The shim's own bounds: a run has at least one character, and the runs' texts at
+            // most 4 * max_chars + 2 units.
+            if count > max_chars || units > max_chars.saturating_mul(4).saturating_add(2) {
+                f.free.call(&mut *store, buffer)?;
+                return Ok(Err(PW_ERR_TEXT_TOO_LONG));
+            }
+            let bytes = copy_out(store, &f.memory, buffer, count * RECORD_BYTES + units * 2)?;
+            f.free.call(&mut *store, buffer)?;
+            Ok(Ok(decode_segments(&bytes, count)?))
+        })?;
+        match segments {
+            Ok(segments) => Ok(segments),
             Err(PW_ERR_PAGE) => Err(Error::Page { page }),
             Err(PW_ERR_TEXT_TOO_LONG) => Err(Error::TextTooLong { page, max_chars }),
             Err(_) => Err(Error::Text { page }),
@@ -616,7 +679,7 @@ impl Document {
                 PW_ERR_ALLOC => return Err(out_of_memory(store)),
                 code => return Ok(Err(code)),
             }
-            let [bitmap, pixels] = read_pair(store, &f.memory, scratch)?;
+            let [bitmap, pixels] = read_u32s(store, &f.memory, scratch)?;
             let len = usize::try_from(width)? * usize::try_from(height)? * 4;
             let rgba = copy_out(store, &f.memory, pixels, len)?;
             f.bitmap_destroy.call(&mut *store, bitmap.cast_signed())?;
@@ -694,7 +757,7 @@ fn decode_text(bytes: &[u8]) -> wasmtime::Result<String> {
 
 /// The characters `pw_page_chars` wrote, allocating fallibly.
 fn decode_chars(bytes: &[u8]) -> wasmtime::Result<Vec<PageChar>> {
-    let (records, _) = bytes.as_chunks::<PAGE_CHAR_BYTES>();
+    let (records, _) = bytes.as_chunks::<RECORD_BYTES>();
     let mut chars = Vec::new();
     chars.try_reserve_exact(records.len())?;
     for record in records {
@@ -712,48 +775,50 @@ fn decode_chars(bytes: &[u8]) -> wasmtime::Result<Vec<PageChar>> {
     Ok(chars)
 }
 
-/// Twenty bytes as the five four-byte words the shim wrote.
-fn words(bytes: [u8; 20]) -> [[u8; 4]; 5] {
-    let [
-        a0,
-        a1,
-        a2,
-        a3,
-        b0,
-        b1,
-        b2,
-        b3,
-        c0,
-        c1,
-        c2,
-        c3,
-        d0,
-        d1,
-        d2,
-        d3,
-        e0,
-        e1,
-        e2,
-        e3,
-    ] = bytes;
-    [
-        [a0, a1, a2, a3],
-        [b0, b1, b2, b3],
-        [c0, c1, c2, c3],
-        [d0, d1, d2, d3],
-        [e0, e1, e2, e3],
-    ]
+/// The runs `pw_page_segments` wrote: `count` records, then each record's text in turn,
+/// allocating fallibly.
+fn decode_segments(bytes: &[u8], count: usize) -> wasmtime::Result<Vec<TextSegment>> {
+    let outside = || wasmtime::format_err!("the module returned text runs past their buffer");
+    let (records, mut texts) = bytes
+        .split_at_checked(count * RECORD_BYTES)
+        .ok_or_else(outside)?;
+    let (records, _) = records.as_chunks::<RECORD_BYTES>();
+    let mut segments = Vec::new();
+    segments.try_reserve_exact(records.len())?;
+    for record in records {
+        let [left, bottom, right, top, units] = words(*record);
+        let len = usize::try_from(u32::from_le_bytes(units))?.saturating_mul(2);
+        let (text, rest) = texts.split_at_checked(len).ok_or_else(outside)?;
+        texts = rest;
+        segments.push(TextSegment {
+            text: decode_text(text)?,
+            bounds: PageRect {
+                left: f32::from_le_bytes(left),
+                bottom: f32::from_le_bytes(bottom),
+                right: f32::from_le_bytes(right),
+                top: f32::from_le_bytes(top),
+            },
+        });
+    }
+    Ok(segments)
 }
 
-/// The two `u32` out-parameters the shim writes at `at`.
-fn read_pair(store: &Store<State>, memory: &Memory, at: u32) -> wasmtime::Result<[u32; 2]> {
-    let mut bytes = [0u8; 8];
-    memory.read(store, usize::try_from(at)?, &mut bytes)?;
-    let [a0, a1, a2, a3, b0, b1, b2, b3] = bytes;
-    Ok([
-        u32::from_le_bytes([a0, a1, a2, a3]),
-        u32::from_le_bytes([b0, b1, b2, b3]),
-    ])
+/// Twenty bytes as the five four-byte words the shim wrote.
+fn words(bytes: [u8; RECORD_BYTES]) -> [[u8; 4]; 5] {
+    let mut words = [[0; 4]; 5];
+    words.as_flattened_mut().copy_from_slice(&bytes);
+    words
+}
+
+/// The `N` `u32` out-parameters the shim writes at `at`.
+fn read_u32s<const N: usize>(
+    store: &Store<State>,
+    memory: &Memory,
+    at: u32,
+) -> wasmtime::Result<[u32; N]> {
+    let mut words = [[0u8; 4]; N];
+    memory.read(store, usize::try_from(at)?, words.as_flattened_mut())?;
+    Ok(words.map(u32::from_le_bytes))
 }
 
 fn typed<P, R>(
