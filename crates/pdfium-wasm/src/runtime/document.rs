@@ -1,6 +1,7 @@
 //! One document in its own instance, and the host state behind it.
 
 use super::geometry::{PageGeometry, PageRect};
+use super::slots::Slot;
 use super::words::{self, PageWord};
 use super::{CancelToken, Error, Limits, Sandbox, Ticker};
 use std::sync::Arc;
@@ -211,6 +212,9 @@ pub struct Document {
         reason = "keeps the epoch advancing while the document can run code"
     )]
     ticker: Arc<Ticker>,
+    /// The document's place among its sandbox's open documents, if the sandbox bounds them;
+    /// last, so the instance is gone before the place is given back.
+    slot: Option<Slot>,
 }
 
 impl Document {
@@ -231,7 +235,14 @@ impl Document {
             .ok()
             .filter(|len| usize::try_from(*len).is_ok_and(|len| len < cap))
             .ok_or(Error::MemoryLimit { cap })?;
+        // The document's time starts once it has its place, so waiting does not count against it.
+        let slot = sandbox
+            .slots
+            .as_ref()
+            .map(|slots| slots.take(&limits.cancel))
+            .transpose()?;
         let mut document = Self::instantiate(sandbox, limits)?;
+        document.slot = slot;
         let opened = document.call(|store, f| {
             let buffer = f.malloc.call(&mut *store, len)?;
             if buffer == 0 {
@@ -340,6 +351,7 @@ impl Document {
             scratch: 0,
             poisoned: false,
             ticker: Arc::clone(&sandbox.ticker),
+            slot: None,
         };
         document.scratch = document.call(|store, f| {
             initialize.call(&mut *store, ())?;

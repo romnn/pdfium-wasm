@@ -11,6 +11,7 @@ mod common;
 use color_eyre::eyre;
 use common::{MIB, TEXT_PAGES, fixture, limits, read_text_fixture};
 use pdfium_wasm::{CancelToken, Document, Error, Limits, Sandbox};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -107,6 +108,97 @@ fn a_call_budget_does_not_run_between_calls() -> eyre::Result<()> {
         std::thread::sleep(Duration::from_millis(400));
         document.page_text(page, 100_000)?;
     }
+    Ok(())
+}
+
+/// A sandbox bounded to one open document makes a second open wait until the first is dropped,
+/// and the time it waits does not count against the second document's timeout.
+#[test]
+fn a_bounded_sandbox_waits_for_a_free_place() -> eyre::Result<()> {
+    let sandbox = Sandbox::builder()
+        .max_open_documents(NonZeroUsize::MIN)
+        .build()?;
+    let bytes = fixture("text.pdf")?;
+    let first = sandbox.open(&bytes, limits(256 * MIB, Duration::from_secs(60)))?;
+    let (starting, second_starting) = mpsc::channel();
+    let (opened, second_opened) = mpsc::channel();
+    std::thread::scope(|scope| -> eyre::Result<()> {
+        scope.spawn(|| {
+            starting.send(()).ok();
+            // Waits longer than this timeout, which starts only once the document has its place.
+            let result = sandbox
+                .open(&bytes, limits(256 * MIB, Duration::from_millis(300)))
+                .map(|mut document| document.page_count());
+            opened.send(result).ok();
+        });
+        second_starting.recv()?;
+        assert!(
+            second_opened
+                .recv_timeout(Duration::from_millis(600))
+                .is_err(),
+            "the second document opened while the first was open"
+        );
+        drop(first);
+        let result = second_opened.recv_timeout(SLACK)?;
+        assert!(matches!(result, Ok(Ok(3))), "{result:?}");
+        Ok(())
+    })
+}
+
+/// An open that waits for a place ends when it is cancelled.
+#[test]
+fn a_waiting_open_ends_when_cancelled() -> eyre::Result<()> {
+    let sandbox = Sandbox::builder()
+        .max_open_documents(NonZeroUsize::MIN)
+        .build()?;
+    let bytes = fixture("text.pdf")?;
+    let _open = sandbox.open(&bytes, limits(256 * MIB, Duration::from_secs(60)))?;
+    let cancel = CancelToken::default();
+    let limits = Limits {
+        cancel: cancel.clone(),
+        ..limits(256 * MIB, Duration::from_secs(60))
+    };
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        cancel.cancel();
+    });
+    let result = sandbox.open(&bytes, limits);
+    canceller
+        .join()
+        .map_err(|_| eyre::eyre!("the canceller panicked"))?;
+    assert!(
+        matches!(result, Err(Error::Cancelled)),
+        "{:?}",
+        result.err()
+    );
+    Ok(())
+}
+
+/// An open that fails gives its place back, so the next one does not wait for it.
+#[test]
+fn a_failed_open_gives_its_place_back() -> eyre::Result<()> {
+    let sandbox = Sandbox::builder()
+        .max_open_documents(NonZeroUsize::MIN)
+        .build()?;
+    let result = sandbox.open(b"not a pdf", limits(256 * MIB, Duration::from_secs(60)));
+    assert!(
+        matches!(result, Err(Error::Open { .. })),
+        "{:?}",
+        result.err()
+    );
+    // A place the failed open kept would make this open wait until the canceller fires.
+    let cancel = CancelToken::default();
+    let limits = Limits {
+        cancel: cancel.clone(),
+        ..limits(256 * MIB, Duration::from_secs(60))
+    };
+    // Left running: cancelling a document that is open already changes nothing here.
+    std::thread::spawn(move || {
+        std::thread::sleep(SLACK);
+        cancel.cancel();
+    });
+    let opened = sandbox.open(&fixture("text.pdf")?, limits).map(|_| ());
+    assert!(opened.is_ok(), "{:?}", opened.err());
     Ok(())
 }
 

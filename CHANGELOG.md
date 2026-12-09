@@ -7,6 +7,10 @@
   and still give each page a short budget; a call past it fails with the new `Error::CallTimeout`.
   `Limits` gains the field, so a struct literal without `..` needs `call_timeout: None`.
 
+- **A bound on open documents.** `SandboxBuilder::max_open_documents` makes `Sandbox::open` wait
+  while that many documents are open, so their memory stays within that many memory caps; a
+  document's `timeout` starts once it has its place, and its `CancelToken` ends the wait.
+
 ## v0.2.1
 
 - **Opening with a password.** `Sandbox::open_with_password` opens an encrypted PDF with its
