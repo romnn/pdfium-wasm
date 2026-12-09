@@ -1,8 +1,8 @@
 /// Why a call failed.
 ///
-/// [`Error::MemoryLimit`], [`Error::Timeout`], [`Error::Cancelled`], [`Error::Crashed`] and
-/// [`Error::Runtime`] leave the document unusable: later calls on it fail with
-/// [`Error::Poisoned`].
+/// [`Error::MemoryLimit`], [`Error::Timeout`], [`Error::CallTimeout`], [`Error::Cancelled`],
+/// [`Error::Crashed`] and [`Error::Runtime`] leave the document unusable: later calls on it fail
+/// with [`Error::Poisoned`].
 /// The other errors fail only their call.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -76,6 +76,10 @@ pub enum Error {
     /// The document ran past its [`Limits::timeout`](crate::Limits::timeout).
     #[error("the document ran past its deadline")]
     Timeout,
+    /// A call ran past its [`Limits::call_timeout`](crate::Limits::call_timeout), while the
+    /// document still had time left; reopening the document can skip what the call was doing.
+    #[error("a call ran past its deadline")]
+    CallTimeout,
     /// The document's [`CancelToken`](crate::CancelToken) was triggered.
     #[error("the document was cancelled")]
     Cancelled,

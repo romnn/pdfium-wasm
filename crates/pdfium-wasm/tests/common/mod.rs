@@ -26,6 +26,7 @@ pub fn limits(memory_bytes: usize, timeout: Duration) -> Limits {
     Limits {
         memory_bytes,
         timeout,
+        call_timeout: None,
         cancel: CancelToken::default(),
     }
 }

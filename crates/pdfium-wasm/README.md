@@ -130,6 +130,9 @@ let limits = Limits {
     // How long the document may take, from opening it to its last call.
     timeout: Duration::from_secs(10),
 
+    // How long one call into pdfium may take; the time between calls is free.
+    call_timeout: Some(Duration::from_secs(2)),
+
     // `cancel.cancel()` from any thread stops the running call at its next 2 ms epoch tick.
     cancel: cancel.clone(),
 };
@@ -141,7 +144,7 @@ if cancel.is_cancelled() {
 ```
 
 A call that hits a limit or crashes pdfium returns `Error::MemoryLimit`, `Error::Timeout`,
-`Error::Cancelled` or `Error::Crashed`.
+`Error::CallTimeout`, `Error::Cancelled` or `Error::Crashed`.
 That document then refuses every later call with `Error::Poisoned`; the process and every other
 document carry on.
 A missing page or a page with too much text fails only that call.

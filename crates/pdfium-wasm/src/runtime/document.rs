@@ -4,7 +4,7 @@ use super::geometry::{PageGeometry, PageRect};
 use super::words::{self, PageWord};
 use super::{CancelToken, Error, Limits, Sandbox, Ticker};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wasmtime::{Memory, Store, TypedFunc, UpdateDeadline};
 
 /// The shim's codes for a failed call; see `shim/pdfium_wasm.cc`.
@@ -29,6 +29,10 @@ pub(super) struct State {
     pub(super) started: Instant,
     /// `None` when the timeout is too long to have one.
     deadline: Option<Instant>,
+    /// How long one call may take.
+    call_timeout: Option<Duration>,
+    /// When the running call must end; `None` between calls, or without a call timeout.
+    call_deadline: Option<Instant>,
     cancel: CancelToken,
     /// Set when the document was cancelled or ran past its deadline, and which.
     interrupted: Option<Interrupt>,
@@ -48,16 +52,19 @@ pub(super) struct CopySink {
 }
 
 impl State {
-    /// Whether the document is cancelled or past its deadline; records which.
+    /// Whether the document is cancelled, or past its deadline or the running call's; records
+    /// which.
     fn check_interrupt(&mut self) -> bool {
         if self.interrupted.is_none() {
+            let now = Instant::now();
+            let past = |deadline: Option<Instant>| deadline.is_some_and(|deadline| now >= deadline);
+            // The document's deadline wins over the call's, since past it no call can run.
             if self.cancel.is_cancelled() {
                 self.interrupted = Some(Interrupt::Cancelled);
-            } else if self
-                .deadline
-                .is_some_and(|deadline| Instant::now() >= deadline)
-            {
+            } else if past(self.deadline) {
                 self.interrupted = Some(Interrupt::Timeout);
+            } else if past(self.call_deadline) {
+                self.interrupted = Some(Interrupt::CallTimeout);
             }
         }
         self.interrupted.is_some()
@@ -67,6 +74,7 @@ impl State {
 #[derive(Debug, Clone, Copy)]
 enum Interrupt {
     Timeout,
+    CallTimeout,
     Cancelled,
 }
 
@@ -275,6 +283,8 @@ impl Document {
                 },
                 started: now,
                 deadline: now.checked_add(limits.timeout),
+                call_timeout: limits.call_timeout,
+                call_deadline: None,
                 cancel: limits.cancel,
                 interrupted: None,
                 output: Vec::new(),
@@ -345,7 +355,8 @@ impl Document {
     /// Runs `f` on the instance and turns a trap into the [`Error`] that caused it.
     /// A trap, a deadline, a cancellation or a failed allocation poisons the document.
     ///
-    /// The epoch callback interrupts running code only at ticks, so the deadline and the cancel
+    /// The call's own deadline starts now, so the time between calls does not count against it.
+    /// The epoch callback interrupts running code only at ticks, so the deadlines and the cancel
     /// token are also checked before the call starts and before its result is returned.
     fn call<R>(
         &mut self,
@@ -355,6 +366,10 @@ impl Document {
             return Err(Error::Poisoned);
         }
         let exports = self.exports.clone();
+        let state = self.store.data_mut();
+        state.call_deadline = state
+            .call_timeout
+            .and_then(|timeout| Instant::now().checked_add(timeout));
         let result = if self.store.data_mut().check_interrupt() {
             Err(wasmtime::format_err!("interrupted before the call"))
         } else {
@@ -365,10 +380,12 @@ impl Document {
         } else {
             result
         };
+        self.store.data_mut().call_deadline = None;
         let state = self.store.data();
         let error = match (result, state.interrupted, state.limiter.exceeded) {
             (Ok(value), _, false) => return Ok(value),
             (_, Some(Interrupt::Timeout), _) => Error::Timeout,
+            (_, Some(Interrupt::CallTimeout), _) => Error::CallTimeout,
             (_, Some(Interrupt::Cancelled), _) => Error::Cancelled,
             (_, None, true) => Error::MemoryLimit {
                 cap: state.limiter.cap,

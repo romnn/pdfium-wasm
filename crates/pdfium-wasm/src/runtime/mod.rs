@@ -32,16 +32,26 @@ pub struct Limits {
     /// How long the document may take, from opening it to its last call.
     /// A duration too long to add to the current time means no deadline.
     pub timeout: Duration,
+    /// How long one call into pdfium may take, within [`Limits::timeout`]; `None` bounds each call
+    /// by the document's timeout alone.
+    /// Every method is one call, except opening a document and rendering a page, which are two
+    /// each: initializing pdfium and opening, reading the page's size and rendering.
+    /// The budget applies to every call alike, copying a long page range included.
+    /// A call past it fails with [`Error::CallTimeout`], and the document is unusable after it.
+    /// The time between calls does not count, so a long session can keep one document open and
+    /// still give each page a short budget.
+    pub call_timeout: Option<Duration>,
     /// Cancels the document's running and future calls when triggered.
     pub cancel: CancelToken,
 }
 
 impl Default for Limits {
-    /// 512 MiB of memory and 30 seconds.
+    /// 512 MiB of memory and 30 seconds, with no limit of its own on each call.
     fn default() -> Self {
         Self {
             memory_bytes: 512 * 1024 * 1024,
             timeout: Duration::from_secs(30),
+            call_timeout: None,
             cancel: CancelToken::default(),
         }
     }

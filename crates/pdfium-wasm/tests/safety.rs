@@ -9,7 +9,7 @@
 mod common;
 
 use color_eyre::eyre;
-use common::{MIB, fixture, limits, read_text_fixture};
+use common::{MIB, TEXT_PAGES, fixture, limits, read_text_fixture};
 use pdfium_wasm::{CancelToken, Document, Error, Limits, Sandbox};
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -71,6 +71,43 @@ fn a_call_past_its_deadline_fails_alone() -> eyre::Result<()> {
     assert!(elapsed < timeout + SLACK, "stopped after {elapsed:?}");
     assert_poisoned(&mut document);
     read_text_fixture(&sandbox)
+}
+
+/// A call that loops stops at its own budget, long before the document's.
+#[test]
+fn a_call_past_its_own_deadline_fails_alone() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let call_timeout = Duration::from_secs(1);
+    let limits = Limits {
+        call_timeout: Some(call_timeout),
+        ..limits(256 * MIB, Duration::from_secs(600))
+    };
+    let mut document = sandbox.open(&fixture("hang.pdf")?, limits)?;
+    let opened = document.memory_bytes();
+    let started = Instant::now();
+    let result = document.render_page(0, 144, 2048);
+    let elapsed = started.elapsed();
+    assert!(matches!(result, Err(Error::CallTimeout)), "{result:?}");
+    assert!(document.memory_bytes() > opened, "the render never started");
+    assert!(elapsed < call_timeout + SLACK, "stopped after {elapsed:?}");
+    assert_poisoned(&mut document);
+    read_text_fixture(&sandbox)
+}
+
+/// Each call gets the whole budget: the time between calls does not count against it.
+#[test]
+fn a_call_budget_does_not_run_between_calls() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let limits = Limits {
+        call_timeout: Some(Duration::from_millis(300)),
+        ..limits(256 * MIB, Duration::from_secs(60))
+    };
+    let mut document = sandbox.open(&fixture("text.pdf")?, limits)?;
+    for page in 0..TEXT_PAGES {
+        std::thread::sleep(Duration::from_millis(400));
+        document.page_text(page, 100_000)?;
+    }
+    Ok(())
 }
 
 /// The thread that advances the epoch must outlive the sandbox while a document is open.
