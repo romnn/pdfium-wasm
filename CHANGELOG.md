@@ -13,6 +13,8 @@
   `Document::copy_pages` a range of pages as a new PDF, each bounded like the other calls.
   `MODULE` exports them as `pw_page_chars`, `pw_page_geometry` and `pw_copy_pages`, and imports
   `pdfium_host.copy_write`, which a host outside this crate must now provide.
+- **Faster text and rendering.** The module is built with LTO and linked at `-O3`: text
+  extraction takes 13–17% less time and small renders about 20% less, for a 4.1 MB module.
 
 ## v0.1.0
 

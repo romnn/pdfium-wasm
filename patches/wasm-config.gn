@@ -7,8 +7,10 @@ config("compiler") {
   ]
   # setjmp/longjmp (libjpeg's error exits, FreeType's validators) through the standardized
   # wasm exception-handling instructions (exnref), which wasmtime runs without JavaScript.
+  # Every object is LLVM bitcode, so the link optimizes across pdfium's libraries (decision 5).
   cflags = [
     "-sSUPPORT_LONGJMP=wasm",
     "-sWASM_LEGACY_EXCEPTIONS=0",
+    "-flto",
   ]
 }
