@@ -1,8 +1,9 @@
 //! A bound on how many documents a sandbox runs at once.
 
 use super::{CancelToken, Error};
+use parking_lot::{Condvar, Mutex};
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Cancelling does not wake waiters, so a waiter checks its token this often.
@@ -33,17 +34,14 @@ impl Slots {
     ///
     /// Returns [`Error::Cancelled`] once cancelled.
     pub(super) fn take(self: &Arc<Self>, cancel: &CancelToken) -> Result<Slot, Error> {
-        // The count is only ever incremented or decremented under the lock, so a panic elsewhere
-        // cannot leave it inconsistent.
-        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        // The lock does not poison: the count is only ever incremented or decremented under it,
+        // so a panic elsewhere cannot leave it inconsistent.
+        let mut open = self.open.lock();
         while *open >= self.max {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            (open, _) = self
-                .freed
-                .wait_timeout(open, CANCEL_POLL)
-                .unwrap_or_else(PoisonError::into_inner);
+            self.freed.wait_for(&mut open, CANCEL_POLL);
         }
         *open += 1;
         Ok(Slot(Arc::clone(self)))
@@ -52,7 +50,7 @@ impl Slots {
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let mut open = self.0.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut open = self.0.open.lock();
         *open -= 1;
         self.0.freed.notify_one();
     }

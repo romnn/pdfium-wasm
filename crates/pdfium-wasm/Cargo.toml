@@ -15,13 +15,14 @@ include = ["/src", "/module", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 default = ["runtime", "cache"]
 # The sandbox: runs the module in wasmtime. Without it the crate holds only the module, `MODULE`,
 # for another WebAssembly runtime.
-runtime = ["dep:wasmtime", "dep:thiserror"]
+runtime = ["dep:wasmtime", "dep:thiserror", "dep:parking_lot"]
 # Keeps the compiled module in wasmtime's cache between processes, which links Zstandard. Without
 # it, every `Sandbox` compiles the module.
 cache = ["runtime", "wasmtime/cache"]
 
 [dependencies]
 thiserror = { workspace = true, optional = true }
+parking_lot = { workspace = true, optional = true }
 # `gc` carries the exception references setjmp/longjmp compile to.
 wasmtime = { workspace = true, optional = true, features = [
   "cranelift",
@@ -34,6 +35,7 @@ wasmtime = { workspace = true, optional = true, features = [
 
 [dev-dependencies]
 color-eyre.workspace = true
+indoc.workspace = true
 
 [[test]]
 name = "safety"
