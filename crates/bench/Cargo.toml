@@ -9,7 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-pdfium-wasm = { path = "../pdfium-wasm" }
+pdfium-wasm.workspace = true
 pdfium-embed = { git = "https://github.com/romnn/pdfium-embed", rev = "586f89909273008d08241f40c955ed6acfadedd6" }
 serde_json = "1"
 color-eyre.workspace = true

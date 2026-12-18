@@ -33,20 +33,44 @@ tasks:
             - cargo test --doc --workspace {{.CLI_ARGS}}
 
     lint:
-        desc: "lint the workspace"
+        desc: "lint the workspace with clippy and ast-grep"
         cmds:
             - cargo lint --workspace --all-features {{.CLI_ARGS}}
+            - task: lint:ast
 
     lint:fc:
-        desc: "lint every feature combination on every target"
+        desc: "lint every feature combination on every target, then with ast-grep"
         cmds:
             - cargo fc lint {{.CLI_ARGS}}
+            - task: lint:ast
 
     lint:fix:
-        desc: "apply clippy's fixes"
+        desc: "apply clippy's fixes, then lint with ast-grep"
         aliases: [fix]
         cmds:
             - cargo fixit --workspace --all-features {{.CLI_ARGS}}
+            - task: lint:ast
+
+    lint:ast:
+        desc: "lint source structure with ast-grep"
+        cmds:
+            # Without COLORFGBG, ast-grep asks the terminal for its background color and stops listening
+            # after 20 ms; a terminal that answers later leaves the raw reply in the shell's input.
+            - COLORFGBG="${COLORFGBG:-15;0}" ast-grep scan {{.CLI_ARGS}}
+
+    ast-grep:shared:check:
+        desc: "check that .ast-grep/shared holds the rule packs mise.lock pins"
+        cmds:
+            # The tool's postinstall hook rewrites the copy from the locked release.
+            - mise install --locked github:romnn/ast-grep-rules
+            - |
+                set -e
+                status=$(git status --porcelain --untracked-files=all --ignored=matching -- .ast-grep/shared)
+                if [ -n "$status" ]; then
+                    echo "$status"
+                    echo "commit .ast-grep/shared together with the mise.lock that pins it" >&2
+                    exit 1
+                fi
 
     lint:actions:
         desc: "lint the GitHub workflows"
@@ -166,5 +190,11 @@ tasks:
         desc: "remove all build output: cargo's and the pdfium build's, keeping its checkout"
         dir: "{{.ROOT_DIR}}"
         cmds:
-            - cargo clean {{.CLI_ARGS}}
+            # It cleans more than cargo's output, so an argument meant for cargo, such as `-p` or
+            # `--dry-run`, would narrow or fake only part of what is removed.
+            # A command, unlike a precondition, also runs under `--force`.
+            - >-
+                test -z {{shellQuote .CLI_ARGS}} || { echo "clean takes no arguments: run \`cargo clean
+                …\` for less, or \`task --dry clean\` to preview" >&2; exit 1; }
+            - cargo clean
             - rm -rf build/out build/out-simd build/pdfium/out

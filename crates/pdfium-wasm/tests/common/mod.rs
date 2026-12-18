@@ -37,20 +37,15 @@ pub fn read_text_fixture(sandbox: &Sandbox) -> eyre::Result<()> {
         &fixture("text.pdf")?,
         limits(256 * MIB, Duration::from_secs(60)),
     )?;
-    eyre::ensure!(document.page_count()? == TEXT_PAGES, "wrong page count");
+    assert_eq!(document.page_count()?, TEXT_PAGES);
     for page in 0..TEXT_PAGES {
         let text = document.page_text(page, 100_000)?;
-        eyre::ensure!(
+        assert!(
             text.contains(&format!("page {} of {TEXT_PAGES}", page + 1)),
             "page {page}: {text}"
         );
     }
     let rendered = document.render_page(0, 144, 2048)?;
-    eyre::ensure!(
-        (rendered.width, rendered.height) == (1224, 1584),
-        "rendered at {} x {}",
-        rendered.width,
-        rendered.height
-    );
+    assert_eq!((rendered.width, rendered.height), (1224, 1584));
     Ok(())
 }

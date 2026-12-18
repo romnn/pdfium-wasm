@@ -119,26 +119,28 @@ fn a_bounded_sandbox_waits_for_a_free_place() -> eyre::Result<()> {
         .max_open_documents(NonZeroUsize::MIN)
         .build()?;
     let bytes = fixture("text.pdf")?;
-    let first = sandbox.open(&bytes, limits(256 * MIB, Duration::from_secs(60)))?;
     let (starting, second_starting) = mpsc::channel();
     let (opened, second_opened) = mpsc::channel();
     std::thread::scope(|scope| -> eyre::Result<()> {
-        scope.spawn(|| {
-            starting.send(()).ok();
-            // Waits longer than this timeout, which starts only once the document has its place.
-            let result = sandbox
-                .open(&bytes, limits(256 * MIB, Duration::from_millis(300)))
-                .map(|mut document| document.page_count());
-            opened.send(result).ok();
-        });
-        second_starting.recv()?;
-        assert!(
-            second_opened
-                .recv_timeout(Duration::from_millis(600))
-                .is_err(),
-            "the second document opened while the first was open"
-        );
-        drop(first);
+        {
+            let _first = sandbox.open(&bytes, limits(256 * MIB, Duration::from_secs(60)))?;
+            scope.spawn(|| {
+                starting.send(()).ok();
+                // Waits longer than this timeout, which starts only once the document has its
+                // place.
+                let result = sandbox
+                    .open(&bytes, limits(256 * MIB, Duration::from_millis(300)))
+                    .map(|mut document| document.page_count());
+                opened.send(result).ok();
+            });
+            second_starting.recv()?;
+            assert!(
+                second_opened
+                    .recv_timeout(Duration::from_millis(600))
+                    .is_err(),
+                "the second document opened while the first was open"
+            );
+        }
         let result = second_opened.recv_timeout(SLACK)?;
         assert!(matches!(result, Ok(Ok(3))), "{result:?}");
         Ok(())
@@ -205,10 +207,11 @@ fn a_failed_open_gives_its_place_back() -> eyre::Result<()> {
 /// The thread that advances the epoch must outlive the sandbox while a document is open.
 #[test]
 fn a_document_keeps_its_deadline_after_its_sandbox_is_dropped() -> eyre::Result<()> {
-    let sandbox = Sandbox::new()?;
     let timeout = Duration::from_secs(1);
-    let mut document = sandbox.open(&fixture("hang.pdf")?, limits(256 * MIB, timeout))?;
-    drop(sandbox);
+    let mut document = {
+        let sandbox = Sandbox::new()?;
+        sandbox.open(&fixture("hang.pdf")?, limits(256 * MIB, timeout))?
+    };
     let opened = document.memory_bytes();
     let started = Instant::now();
     let result = document.render_page(0, 144, 2048);
@@ -297,25 +300,29 @@ struct Hostile {
 fn hostile_documents_do_not_hold_up_others() -> eyre::Result<()> {
     let sandbox = Arc::new(Sandbox::new()?);
     let hang_timeout = Duration::from_secs(10);
-    let (rendering_sender, rendering) = mpsc::channel();
-    let mut hostile_threads = Vec::new();
-    for name in ["hang.pdf", "membomb.pdf", "hang.pdf", "membomb.pdf"] {
-        let bytes = fixture(name)?;
-        let (sandbox, rendering) = (Arc::clone(&sandbox), rendering_sender.clone());
-        hostile_threads.push(std::thread::spawn(move || -> eyre::Result<Hostile> {
-            let mut document = sandbox.open(&bytes, limits(256 * MIB, hang_timeout))?;
-            let opened = document.memory_bytes();
-            rendering.send(())?;
-            let result = document.render_page(0, 144, 2048).map(drop);
-            Ok(Hostile {
-                name,
-                result,
-                rendered: document.memory_bytes() > opened,
-                finished: Instant::now(),
-            })
-        }));
-    }
-    drop(rendering_sender);
+    // Only the hostile threads keep a sender past this block, so a thread that fails before it
+    // renders ends the wait below instead of hanging it.
+    let (hostile_threads, rendering) = {
+        let (rendering_sender, rendering) = mpsc::channel();
+        let mut hostile_threads = Vec::new();
+        for name in ["hang.pdf", "membomb.pdf", "hang.pdf", "membomb.pdf"] {
+            let bytes = fixture(name)?;
+            let (sandbox, rendering) = (Arc::clone(&sandbox), rendering_sender.clone());
+            hostile_threads.push(std::thread::spawn(move || -> eyre::Result<Hostile> {
+                let mut document = sandbox.open(&bytes, limits(256 * MIB, hang_timeout))?;
+                let opened = document.memory_bytes();
+                rendering.send(())?;
+                let result = document.render_page(0, 144, 2048).map(drop);
+                Ok(Hostile {
+                    name,
+                    result,
+                    rendered: document.memory_bytes() > opened,
+                    finished: Instant::now(),
+                })
+            }));
+        }
+        (hostile_threads, rendering)
+    };
     for _ in &hostile_threads {
         rendering.recv()?;
     }

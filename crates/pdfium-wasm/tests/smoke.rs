@@ -4,6 +4,7 @@ mod common;
 
 use color_eyre::eyre::{self, WrapErr as _};
 use common::{TEXT_PAGES, fixture, read_text_fixture};
+use indoc::formatdoc;
 #[cfg(feature = "cache")]
 use pdfium_wasm::CacheStatus;
 use pdfium_wasm::wasmtime::OptLevel;
@@ -434,7 +435,14 @@ fn one_page_pdf(content: &[u8]) -> Vec<u8> {
         pdf.extend(b"\nendobj\n");
     }
     offsets.push(pdf.len());
-    pdf.extend(format!("5 0 obj\n<< /Length {} >>\nstream\n", content.len()).bytes());
+    pdf.extend(
+        formatdoc! {"
+            5 0 obj
+            << /Length {} >>
+            stream
+        ", content.len()}
+        .bytes(),
+    );
     pdf.extend_from_slice(content);
     pdf.extend(b"\nendstream\nendobj\n");
     let xref = pdf.len();
@@ -442,7 +450,16 @@ fn one_page_pdf(content: &[u8]) -> Vec<u8> {
     for offset in offsets {
         pdf.extend(format!("{offset:010} 00000 n \n").bytes());
     }
-    pdf.extend(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes());
+    pdf.extend(
+        formatdoc! {"
+            trailer
+            << /Size 6 /Root 1 0 R >>
+            startxref
+            {xref}
+            %%EOF
+        "}
+        .bytes(),
+    );
     pdf
 }
 
@@ -596,13 +613,14 @@ fn reports_its_cache_directory() -> eyre::Result<()> {
     let directory = directory.canonicalize()?;
     let mut config = pdfium_wasm::wasmtime::CacheConfig::new();
     config.with_directory(&directory);
-    let sandbox = Sandbox::builder()
-        .cache(Some(
-            pdfium_wasm::wasmtime::Cache::new(config).map_err(|err| eyre::eyre!("{err:#}"))?,
-        ))
-        .build()?;
-    let status = sandbox.cache_status().clone();
-    drop(sandbox);
+    let status = {
+        let sandbox = Sandbox::builder()
+            .cache(Some(
+                pdfium_wasm::wasmtime::Cache::new(config).map_err(|err| eyre::eyre!("{err:#}"))?,
+            ))
+            .build()?;
+        sandbox.cache_status().clone()
+    };
     // Best effort: wasmtime's cache worker may still be writing to the directory.
     std::fs::remove_dir_all(&directory).ok();
     assert_eq!(status, CacheStatus::On { directory });
