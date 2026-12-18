@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/romnn/pdfium-wasm"
 
 [workspace.dependencies]
+pdfium-wasm = { path = "crates/pdfium-wasm" }
 # wasmtime is part of the public API (`pdfium_wasm::wasmtime`), so a new major is a breaking
 # release of this crate.
 wasmtime = { version = "51.0.0", default-features = false }

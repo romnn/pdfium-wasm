@@ -18,6 +18,12 @@
     <a href="https://deps.rs/repo/github/romnn/pdfium-wasm"
         ><img alt="dependency status" src="https://deps.rs/repo/github/romnn/pdfium-wasm/status.svg"
     /></a>
+    <a href="https://docs.rs/pdfium-wasm"
+        ><img alt="docs.rs" src="https://img.shields.io/docsrs/pdfium-wasm/latest?label=docs.rs"
+    /></a>
+    <a href="https://crates.io/crates/pdfium-wasm"
+        ><img alt="crates.io" src="https://img.shields.io/crates/v/pdfium-wasm"
+    /></a>
 </p>
 
 `pdfium-wasm` reads text and character boxes from, renders pages of and copies page ranges out of
