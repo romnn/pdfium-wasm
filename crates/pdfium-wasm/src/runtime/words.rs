@@ -1,6 +1,6 @@
 //! A page's characters grouped into words, each with the box around its glyphs.
 
-use super::document::PageChar;
+use super::document::{LINE_END_HYPHEN_MARK, PageChar};
 use super::geometry::PageRect;
 
 /// One word of a page's text: characters between whitespace, with a raised or lowered marker,
@@ -22,6 +22,8 @@ const NO_BOX: PageRect = PageRect {
 };
 
 /// Groups `chars`, in pdfium's text order, into words.
+/// They hold [`LINE_END_HYPHEN_MARK`] where a line ends in a hyphen, and NUL for a glyph pdfium
+/// knows no character for, which adds nothing to its word.
 pub(super) fn group(chars: &[PageChar]) -> Vec<PageWord> {
     let mut words = Vec::new();
     let mut word = Word::default();
@@ -30,7 +32,15 @@ pub(super) fn group(chars: &[PageChar]) -> Vec<PageWord> {
             word.finish(&mut words);
             continue;
         };
+        if unicode == '\0' {
+            continue;
+        }
         let bounds = (bounds != NO_BOX).then_some(bounds);
+        if unicode == LINE_END_HYPHEN_MARK {
+            word.push('-', bounds);
+            word.finish(&mut words);
+            continue;
+        }
         if let (Some(previous), Some(next)) = (word.last_glyph, bounds)
             && unicode.is_alphanumeric()
             && is_marker_boundary(previous, next)
@@ -105,7 +115,7 @@ fn is_marker_boundary(previous: PageRect, next: PageRect) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{NO_BOX, PageWord, group};
+    use super::{LINE_END_HYPHEN_MARK, NO_BOX, PageWord, group};
     use crate::{PageChar, PageRect};
 
     /// A glyph of `size` points on the baseline `y`, from `x` to `x + width`.
@@ -170,6 +180,18 @@ mod tests {
         });
         let words = group(&chars);
         assert_eq!(texts(&words), ["abc"]);
+        assert_eq!(words.first().map(|word| word.bounds.left), Some(50.0));
+    }
+
+    /// A hyphen at a line end closes its word, and a glyph without a character does not.
+    #[test]
+    fn ends_a_word_at_a_line_end_hyphen() {
+        let mut chars = line("ab", 50.0);
+        chars.push(glyph('\0', 62.0, 6.0, 100.0, 10.0));
+        chars.push(glyph(LINE_END_HYPHEN_MARK, 68.0, 3.0, 103.0, 1.0));
+        chars.extend(line("cd", 0.0));
+        let words = group(&chars);
+        assert_eq!(texts(&words), ["ab-", "cd"]);
         assert_eq!(words.first().map(|word| word.bounds.left), Some(50.0));
     }
 

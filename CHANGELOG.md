@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **One invalid character no longer empties a page's text.** `Document::page_text` and
+  `Document::page_text_segments` return U+FFFD for an unpaired surrogate and keep the rest.
+- **Hyphens at line ends.** Every text call returns the hyphen the page shows, not U+0002, and
+  `Document::page_words` returns the two halves of a hyphenated word as two words instead of one
+  with a box over both lines.
+- **Characters above U+FFFF.** `Document::page_chars` and `Document::page_words` return emoji and
+  mathematical letters as one character each, and `page_words` no longer returns NUL for a glyph
+  without a character.
+- **Text runs hold their own text only.** `Document::page_text_segments` no longer mixes in the
+  text of neighbors that overlap a run's box, and takes time proportional to the page's text.
+
 ## v0.3.0
 
 - **Whether a sandbox caches compiled code.** `Sandbox::cache_status` returns the cache

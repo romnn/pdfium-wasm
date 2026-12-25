@@ -21,6 +21,11 @@ const RECORD_BYTES: usize = 20;
 /// The bytes in linear memory for out-parameters, enough for `pw_page_geometry`'s.
 const SCRATCH_BYTES: u32 = 20;
 
+/// The character pdfium puts in place of a hyphen at the end of a line, after which it generates
+/// no line break.
+/// The shim leaves it to these hyphens, and writes them as hyphens in texts.
+pub(super) const LINE_END_HYPHEN_MARK: char = '\u{2}';
+
 /// pdfium's `FPDF_ERR_PASSWORD`.
 const FPDF_ERR_PASSWORD: u32 = 4;
 
@@ -151,13 +156,13 @@ pub struct PageSize {
     pub height_pts: f32,
 }
 
-/// One text run of a page: the rectangle around a stretch of consecutive characters from one text
-/// object, such as one `Tj` in the content stream, and the text inside that rectangle.
+/// One text run of a page: a stretch of consecutive characters that one text object, such as one
+/// `Tj` in the content stream, drew.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextSegment {
-    /// The text inside the run's rectangle, which includes any other text the rectangle covers.
+    /// The run's characters, with a space at the end when one follows the run on the page.
     pub text: String,
-    /// The run's rectangle, in page coordinates.
+    /// The box around the run's glyphs, in page coordinates.
     pub bounds: PageRect,
 }
 
@@ -165,7 +170,7 @@ pub struct TextSegment {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageChar {
     /// The character, or `None` when pdfium's code point is not a Unicode scalar value, such as
-    /// half of a surrogate pair.
+    /// half of a surrogate pair without the other half.
     pub unicode: Option<char>,
     /// The character's tight box around its glyph, in page coordinates.
     /// pdfium generates the spaces and line breaks between words and lines, and their boxes may
@@ -521,6 +526,17 @@ impl Document {
     /// Returns [`Error::Page`] when the page does not exist, [`Error::TextTooLong`] when it has
     /// more than `max_chars` characters, and [`Error::Text`] when pdfium cannot read it.
     pub fn page_chars(&mut self, page: u32, max_chars: usize) -> Result<Vec<PageChar>, Error> {
+        let mut chars = self.read_chars(page, max_chars)?;
+        for PageChar { unicode, .. } in &mut chars {
+            if *unicode == Some(LINE_END_HYPHEN_MARK) {
+                *unicode = Some('-');
+            }
+        }
+        Ok(chars)
+    }
+
+    /// Reads the page's characters, with [`LINE_END_HYPHEN_MARK`] where a line ends in a hyphen.
+    fn read_chars(&mut self, page: u32, max_chars: usize) -> Result<Vec<PageChar>, Error> {
         let (handle, scratch) = (self.handle, self.scratch);
         let index = page_index(page)?;
         let limit = i32::try_from(max_chars).unwrap_or(i32::MAX);
@@ -551,22 +567,18 @@ impl Document {
         }
     }
 
-    /// The page's text runs, in pdfium's order, as pdfium-render's text segments are: the
-    /// rectangle around each stretch of consecutive characters from one text object, such as one
-    /// `Tj` in the content stream, with the text inside it.
-    /// Generated spaces and line breaks, and glyphs without a size, are in no run's rectangle.
+    /// The page's text runs, in pdfium's order: each stretch of consecutive characters that one
+    /// text object, such as one `Tj` in the content stream, drew, with the box around its glyphs.
+    /// Generated spaces and line breaks, and glyphs without a size, are in no run's box, and line
+    /// breaks are in no run's text.
     ///
     /// The page's characters are counted before anything is copied, so a page with more than
     /// `max_chars` fails without the host allocating its runs.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Page`] when the page does not exist, and [`Error::Text`] when pdfium
-    /// cannot read it.
-    /// Returns [`Error::TextTooLong`] when it has more than `max_chars` characters, or when its
-    /// runs' texts together hold more than 4 × `max_chars` + 2 UTF-16 units, which a page of
-    /// overlapping runs reaches with fewer characters, since each run's text holds the others';
-    /// a larger `max_chars` reads such a page.
+    /// Returns [`Error::Page`] when the page does not exist, [`Error::TextTooLong`] when it has
+    /// more than `max_chars` characters, and [`Error::Text`] when pdfium cannot read it.
     pub fn page_text_segments(
         &mut self,
         page: u32,
@@ -586,9 +598,9 @@ impl Document {
             }
             let [buffer, count, units] = read_u32s(store, &f.memory, scratch)?;
             let (count, units) = (usize::try_from(count)?, usize::try_from(units)?);
-            // The shim's own bounds: a run has at least one character, and the runs' texts at
-            // most 4 * max_chars + 2 units.
-            if count > max_chars || units > max_chars.saturating_mul(4).saturating_add(2) {
+            // The shim's own bounds: a run has at least one character, and a character at most two
+            // units.
+            if count > max_chars || units > max_chars.saturating_mul(2) {
                 f.free.call(&mut *store, buffer)?;
                 return Ok(Err(PW_ERR_TEXT_TOO_LONG));
             }
@@ -606,7 +618,9 @@ impl Document {
 
     /// The page's words, in pdfium's text order, each with the box around its glyphs.
     ///
-    /// Whitespace, and a character that is not a Unicode scalar value, ends a word.
+    /// Whitespace, and a character that is not a Unicode scalar value, ends a word, and so does a
+    /// hyphen at the end of a line: the two halves of a hyphenated word are two words, the first
+    /// of which keeps the hyphen.
     /// A raised or lowered marker that is noticeably smaller than the glyph before it, such as a
     /// footnote number or an exponent stored right after its word, is a word of its own.
     /// A character pdfium has no box for adds to its word's text but not to its box, and a word
@@ -616,7 +630,7 @@ impl Document {
     ///
     /// Fails as [`Document::page_chars`] does, which it reads the page with.
     pub fn page_words(&mut self, page: u32, max_chars: usize) -> Result<Vec<PageWord>, Error> {
-        Ok(words::group(&self.page_chars(page, max_chars)?))
+        Ok(words::group(&self.read_chars(page, max_chars)?))
     }
 
     /// The page's visible box and rotation, which map its characters' boxes onto a render of it.
@@ -796,19 +810,16 @@ fn copy_out(
     Ok(bytes)
 }
 
-/// pdfium's UTF-16LE text as a string, with trailing NULs dropped, allocating fallibly.
-/// As in pdfium-render, text with an unpaired surrogate reads as empty.
+/// The shim's UTF-16LE text as a string, with trailing NULs dropped, allocating fallibly.
 fn decode_text(bytes: &[u8]) -> wasmtime::Result<String> {
     let mut text = String::new();
     // A UTF-16 unit becomes at most three bytes of UTF-8.
     text.try_reserve_exact(bytes.len() / 2 * 3)?;
     let (units, _) = bytes.as_chunks::<2>();
-    for decoded in char::decode_utf16(units.iter().map(|unit| u16::from_le_bytes(*unit))) {
-        let Ok(c) = decoded else {
-            return Ok(String::new());
-        };
-        text.push(c);
-    }
+    text.extend(
+        char::decode_utf16(units.iter().map(|unit| u16::from_le_bytes(*unit)))
+            .map(|decoded| decoded.unwrap_or(char::REPLACEMENT_CHARACTER)),
+    );
     text.truncate(text.trim_end_matches('\0').len());
     Ok(text)
 }
