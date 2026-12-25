@@ -49,6 +49,24 @@ fn reads_and_renders_a_document() -> eyre::Result<()> {
     Ok(())
 }
 
+/// A document keeps the page it read last, and still answers each call for the page it names.
+#[test]
+fn every_call_reads_the_page_it_names() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(&fixture("text.pdf")?, Limits::default())?;
+    for page in [0, 1, 1, 0, 2] {
+        let name = format!("page {} of 3", page + 1);
+        assert!(document.page_text(page, 100_000)?.contains(&name));
+        assert!(matches!(
+            document.page_geometry(TEXT_PAGES),
+            Err(Error::Page { page: TEXT_PAGES })
+        ));
+        let runs = document.page_text_segments(page, 100_000)?;
+        assert!(runs.iter().any(|run| run.text.contains(&name)), "{runs:?}");
+    }
+    Ok(())
+}
+
 /// A page with more characters than allowed fails without being read; the limit does not
 /// poison the document.
 #[test]
