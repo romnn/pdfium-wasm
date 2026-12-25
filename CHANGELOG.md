@@ -12,6 +12,9 @@
   without a character.
 - **Text runs hold their own text only.** `Document::page_text_segments` no longer mixes in the
   text of neighbors that overlap a run's box, and takes time proportional to the page's text.
+- **Copied pages keep their form fields and hidden layers.** A page `Document::copy_pages` copies
+  renders as the original does: values typed into a form stay visible, and layers that are off
+  stay hidden. The copy has only the form fields on its own pages.
 
 ## v0.3.0
 

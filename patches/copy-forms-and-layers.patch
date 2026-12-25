@@ -1,0 +1,129 @@
+Keeps what decides how a copied page looks: FPDF_ImportPagesByIndex, which the shim's pw_copy_pages
+calls, copies what hangs off a page, and form fields and hidden layers also need the catalog's
+/AcroForm and /OCProperties.
+The copy's form has only the fields on the copied pages, without the tree that holds them in the
+original.
+
+--- a/core/fpdfapi/edit/cpdf_pageexporter.cpp
++++ b/core/fpdfapi/edit/cpdf_pageexporter.cpp
+@@ -6,10 +6,19 @@
+ 
+ #include "core/fpdfapi/edit/cpdf_pageexporter.h"
+ 
++#include <set>
++#include <utility>
++
++#include "constants/catalog.h"
++#include "constants/form_fields.h"
+ #include "constants/page_object.h"
++#include "core/fpdfapi/parser/cpdf_array.h"
+ #include "core/fpdfapi/parser/cpdf_dictionary.h"
+ #include "core/fpdfapi/parser/cpdf_document.h"
+ #include "core/fpdfapi/parser/cpdf_object.h"
++#include "core/fpdfapi/parser/cpdf_reference.h"
++#include "core/fpdfapi/parser/cpdf_string.h"
++#include "core/fpdfdoc/cpdf_formfield.h"
+ 
+ CPDF_PageExporter::CPDF_PageExporter(CPDF_Document* dest_doc,
+                                      CPDF_Document* src_doc)
+@@ -85,8 +94,79 @@
+     uint32_t new_page_obj_num = dest_page_dict->GetObjNum();
+     AddObjectMapping(old_page_obj_num, new_page_obj_num);
+     UpdateReference(dest_page_dict);
++    CopyFormFields(src_page_dict.Get(), dest_page_dict.Get());
+     ++curpage;
+   }
+ 
++  // Which layers are hidden.
++  RetainPtr<CPDF_Dictionary> dest_root = dest()->GetMutableRoot();
++  RetainPtr<const CPDF_Dictionary> layers =
++      src()->GetRoot()->GetDictFor("OCProperties");
++  if (layers && !dest_root->KeyExist("OCProperties")) {
++    RetainPtr<CPDF_Object> copy = layers->Clone();
++    UpdateReference(copy);
++    dest_root->SetFor("OCProperties", std::move(copy));
++  }
+   return true;
+ }
++
++void CPDF_PageExporter::CopyFormFields(const CPDF_Dictionary* src_page,
++                                       CPDF_Dictionary* dest_page) {
++  RetainPtr<const CPDF_Dictionary> src_form =
++      src()->GetRoot()->GetDictFor(pdfium::catalog::kAcroForm);
++  RetainPtr<const CPDF_Array> src_annots = src_page->GetArrayFor("Annots");
++  RetainPtr<CPDF_Array> dest_annots = dest_page->GetMutableArrayFor("Annots");
++  if (!src_form || !src_annots || !dest_annots) {
++    return;
++  }
++
++  for (size_t i = 0; i < dest_annots->size(); ++i) {
++    RetainPtr<const CPDF_Dictionary> src_field =
++        ToDictionary(src_annots->GetDirectObjectAt(i));
++    RetainPtr<CPDF_Dictionary> dest_field =
++        ToDictionary(dest_annots->GetMutableDirectObjectAt(i));
++    if (!src_field || !dest_field ||
++        src_field->GetNameFor("Subtype") != "Widget") {
++      continue;
++    }
++
++    // The field stands alone, with its full name and what its ancestors set.
++    dest_field->SetNewFor<CPDF_String>(
++        pdfium::form_fields::kT,
++        CPDF_FormField::GetFullNameForDict(src_field.Get()).AsStringView());
++    dest_field->RemoveFor(pdfium::form_fields::kParent);
++    std::set<RetainPtr<const CPDF_Dictionary>> visited;
++    for (auto field = src_field->GetDictFor(pdfium::form_fields::kParent);
++         field && visited.insert(field).second;
++         field = field->GetDictFor(pdfium::form_fields::kParent)) {
++      for (const char* key :
++           {"FT", "Ff", "V", "DV", "DA", "Q", "MaxLen", "Opt", "TI", "I"}) {
++        RetainPtr<const CPDF_Object> value = field->GetObjectFor(key);
++        if (value && !dest_field->KeyExist(key)) {
++          RetainPtr<CPDF_Object> copy = value->Clone();
++          if (UpdateReference(copy)) {
++            dest_field->SetFor(key, std::move(copy));
++          }
++        }
++      }
++    }
++
++    RetainPtr<CPDF_Dictionary> dest_root = dest()->GetMutableRoot();
++    RetainPtr<CPDF_Dictionary> form =
++        dest_root->GetMutableDictFor(pdfium::catalog::kAcroForm);
++    if (!form) {
++      form = dest_root->SetNewFor<CPDF_Dictionary>(pdfium::catalog::kAcroForm);
++      // What draws a field that has no appearance of its own.
++      for (const char* key : {"DA", "DR", "NeedAppearances", "Q"}) {
++        if (RetainPtr<const CPDF_Object> value = src_form->GetObjectFor(key)) {
++          form->SetFor(key, value->Clone());
++        }
++      }
++      UpdateReference(form);
++      form->SetNewFor<CPDF_Array>("Fields");
++    }
++    dest_annots->ConvertToIndirectObjectAt(i, dest());
++    form->GetMutableArrayFor("Fields")
++        ->AppendNew<CPDF_Reference>(dest(), dest_field->GetObjNum());
++  }
++}
+--- a/core/fpdfapi/edit/cpdf_pageexporter.h
++++ b/core/fpdfapi/edit/cpdf_pageexporter.h
+@@ -12,6 +12,7 @@
+ #include "core/fpdfapi/edit/cpdf_pageorganizer.h"
+ #include "core/fxcrt/span.h"
+ 
++class CPDF_Dictionary;
+ class CPDF_Document;
+ 
+ // Copies pages from a source document into a destination document.
+@@ -25,6 +26,10 @@
+   // indices, insert them into the destination document at page `index`.
+   // `page_indices` and `index` are 0-based.
+   bool ExportPages(pdfium::span<const uint32_t> page_indices, int index);
++
++ private:
++  // Adds the form fields on a copied page to the form of the destination.
++  void CopyFormFields(const CPDF_Dictionary* src_page, CPDF_Dictionary* dest_page);
+ };
+ 
+ #endif  // CORE_FPDFAPI_EDIT_CPDF_PAGEEXPORTER_H_

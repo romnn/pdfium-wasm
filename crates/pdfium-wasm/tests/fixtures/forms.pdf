@@ -1,0 +1,90 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [7 0 R 8 0 R 16 0 R] /DA (/F1 12 Tf 0 g) /NeedAppearances true /DR << /Font << /F1 6 0 R >> >> >> /OCProperties << /OCGs [13 0 R] /D << /OFF [13 0 R] >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [7 0 R 9 0 R 17 0 R << /Type /Annot /Subtype /Widget /F 4 /FT /Tx /T (note) /V (1250) /P 3 0 R /Rect [20 60 120 80] /AP << /N 11 0 R >> >>] >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 14 0 R /Resources << /Properties << /L 13 0 R >> >> >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [10 0 R] >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Widget /F 4 /FT /Tx /T (total) /V (1250) /P 3 0 R /Rect [20 150 120 170] /AP << /N 11 0 R >> >>
+endobj
+8 0 obj
+<< /T (group) /Kids [9 0 R 10 0 R] /FT /Btn /Parent 8 0 R >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Widget /F 4 /Parent 8 0 R /T (box) /P 3 0 R /Rect [20 100 40 120] /AS /Yes /AP << /N << /Yes 15 0 R >> >> >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Widget /F 4 /Parent 8 0 R /T (other) /FT /Tx /V (elsewhere) /P 5 0 R /Rect [20 150 120 170] /AP << /N 12 0 R >> >>
+endobj
+11 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] /Resources << /Font << /F1 6 0 R >> >> /Length 32 >>
+stream
+BT /F1 12 Tf 4 5 Td (1250) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] /Resources << /Font << /F1 6 0 R >> >> /Length 37 >>
+stream
+BT /F1 12 Tf 4 5 Td (elsewhere) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /OCG /Name (Draft) >>
+endobj
+14 0 obj
+<<  /Length 63 >>
+stream
+/OC /L BDC 1 0 0 rg 20 20 60 60 re f EMC 0 g 120 120 60 60 re f
+endstream
+endobj
+15 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 18 >>
+stream
+0 g 4 4 12 12 re f
+endstream
+endobj
+16 0 obj
+<< /T (person) /FT /Tx /V (Ada) /DA (/F1 16 Tf 0 g) /Q 1 /Kids [17 0 R] >>
+endobj
+17 0 obj
+<< /Type /Annot /Subtype /Widget /F 4 /Parent 16 0 R /P 3 0 R /Rect [20 20 180 45] >>
+endobj
+xref
+0 18
+0000000000 65535 f 
+0000000015 00000 n 
+0000000241 00000 n 
+0000000310 00000 n 
+0000000529 00000 n 
+0000000662 00000 n 
+0000000750 00000 n 
+0000000820 00000 n 
+0000000957 00000 n 
+0000001033 00000 n 
+0000001183 00000 n 
+0000001340 00000 n 
+0000001511 00000 n 
+0000001687 00000 n 
+0000001734 00000 n 
+0000001849 00000 n 
+0000001966 00000 n 
+0000002057 00000 n 
+trailer
+<< /Size 18 /Root 1 0 R >>
+startxref
+2159
+%%EOF
