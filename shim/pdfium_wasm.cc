@@ -6,12 +6,15 @@
 // A call that fails returns a negative PW_ERR_* code, except pw_open and pw_open_password, which
 // return 0.
 //
-// The calls mirror what pdfium-render 0.9.3 does for pdfium-embed, so the outputs compare
-// one to one with native pdfium.
+// The calls that open, copy and render mirror what pdfium-render 0.9.3 does for pdfium-embed, so
+// their outputs compare one to one with native pdfium.
+// The text calls read pdfium's characters through NextChar.
 
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <algorithm>
 
 #include "public/fpdf_edit.h"
 #include "public/fpdf_formfill.h"
@@ -107,6 +110,53 @@ struct PageChar {
   float top;
 };
 static_assert(sizeof(PageChar) == 20);
+
+// Reads the character at `*index` of the page's `count`, and moves `*index` past it.
+// pdfium lists most characters above U+FFFF as their two UTF-16 surrogates, each with the box of
+// the whole character, and in reverse order in right-to-left text; either way they are one
+// character here, and a surrogate without its other half stays one.
+// U+0002 is pdfium's mark for a hyphen at a line end, after which it generates no line break.
+// A glyph without a Unicode value has its character code instead, which can be 2 too and reads as
+// U+FFFD here.
+PageChar NextChar(FPDF_TEXTPAGE text, int count, int* index) {
+  const int i = (*index)++;
+  double left = 0, right = 0, bottom = 0, top = 0;
+  FPDFText_GetCharBox(text, i, &left, &right, &bottom, &top);
+  uint32_t unicode = FPDFText_GetUnicode(text, i);
+  if (unicode >= 0xD800 && unicode <= 0xDFFF && *index < count) {
+    const uint32_t next = FPDFText_GetUnicode(text, *index);
+    const uint32_t high = std::min(unicode, next), low = std::max(unicode, next);
+    double next_left = 0, next_right = 0, next_bottom = 0, next_top = 0;
+    FPDFText_GetCharBox(text, *index, &next_left, &next_right, &next_bottom, &next_top);
+    if (high >= 0xD800 && high <= 0xDBFF && low >= 0xDC00 && low <= 0xDFFF && next_left == left &&
+        next_right == right && next_bottom == bottom && next_top == top) {
+      unicode = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00);
+      ++*index;
+    }
+  } else if (unicode == 0x2 && FPDFText_IsHyphen(text, i) != 1) {
+    unicode = 0xFFFD;
+  }
+  return {unicode, static_cast<float>(left), static_cast<float>(bottom),
+          static_cast<float>(right), static_cast<float>(top)};
+}
+
+// Writes a character NextChar read as UTF-16 to `out`, and returns the one or two units it took.
+// A hyphen at a line end is written as the hyphen it is, and what is no Unicode scalar value, such
+// as half of a surrogate pair or a large character code, as U+FFFD.
+uint32_t WriteUtf16(uint32_t unicode, unsigned short* out) {
+  if (unicode == 0x2) {
+    unicode = '-';
+  } else if ((unicode >= 0xD800 && unicode <= 0xDFFF) || unicode > 0x10FFFF) {
+    unicode = 0xFFFD;
+  }
+  if (unicode <= 0xFFFF) {
+    out[0] = static_cast<unsigned short>(unicode);
+    return 1;
+  }
+  out[0] = static_cast<unsigned short>(0xD800 + ((unicode - 0x10000) >> 10));
+  out[1] = static_cast<unsigned short>(0xDC00 + (unicode & 0x3FF));
+  return 2;
+}
 
 // One text run of a page, as pw_page_segments writes it: its rectangle in page coordinates and
 // the length of its text in UTF-16 units, which follows all the records. Like PageChar, it is
@@ -216,6 +266,9 @@ PW_EXPORT("pw_page_size") int32_t pw_page_size(int32_t handle, int32_t index, fl
 
 // The page's text inside its bounding box as UTF-16LE: writes a malloc'd buffer to `out[0]` and its
 // length in code units to `out[1]`.
+// It is what FPDFText_GetBoundedText returns, with the characters NextChar reads: those that
+// overlap the box, with a line break where others on another line, such as the ones pdfium
+// generates, were left out between them, and a space where a space was.
 // Fails with PW_ERR_TEXT_TOO_LONG, before it allocates the text, when the page has more than
 // `max_chars` characters.
 PW_EXPORT("pw_page_text")
@@ -226,26 +279,55 @@ int32_t pw_page_text(int32_t handle, int32_t index, int32_t max_chars, uint32_t*
   }
   int32_t result = 0;
   FPDF_TEXTPAGE text = FPDFText_LoadPage(page);
+  int count = text ? FPDFText_CountChars(text) : -1;
   FS_RECTF box;
-  if (!text) {
+  if (count < 0) {
     result = PW_ERR_TEXT;
-  } else if (FPDFText_CountChars(text) > max_chars) {
+  } else if (count > max_chars) {
     result = PW_ERR_TEXT_TOO_LONG;
   } else if (!FPDF_GetPageBoundingBox(page, &box)) {
     result = PW_ERR_TEXT;
   } else {
-    int units = FPDFText_GetBoundedText(text, box.left, box.top, box.right, box.bottom,
-                                        nullptr, 0);
-    auto* buffer = static_cast<unsigned short*>(malloc((static_cast<size_t>(units) + 1) * 2));
+    // Each character adds at most two units: its own, or the line break it is left out for.
+    auto* buffer =
+        static_cast<unsigned short*>(calloc(count > 0 ? count : 1, 2 * sizeof(unsigned short)));
     if (!buffer) {
       result = PW_ERR_ALLOC;
     } else {
-      if (units > 0) {
-        units = FPDFText_GetBoundedText(text, box.left, box.top, box.right, box.bottom,
-                                        buffer, units);
+      uint32_t units = 0;
+      double line = 0;
+      bool after_shown = false;
+      bool after_left_out = false;
+      for (int i = 0; i < count;) {
+        double x = 0, y = 0;
+        FPDFText_GetCharOrigin(text, i, &x, &y);
+        const PageChar c = NextChar(text, count, &i);
+        if (std::max(c.left, box.left) < std::min(c.right, box.right) &&
+            std::max(c.bottom, box.bottom) < std::min(c.top, box.top)) {
+          if (after_left_out && y != line) {
+            line = y;
+            if (units > 0) {
+              buffer[units++] = '\r';
+              buffer[units++] = '\n';
+            }
+          }
+          after_shown = true;
+          after_left_out = false;
+          if (c.unicode != 0) {
+            units += WriteUtf16(c.unicode, buffer + units);
+          }
+        } else if (c.unicode == ' ') {
+          if (after_shown) {
+            buffer[units++] = ' ';
+            after_shown = false;
+          }
+        } else {
+          after_shown = false;
+          after_left_out = true;
+        }
       }
       out[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(buffer));
-      out[1] = static_cast<uint32_t>(units < 0 ? 0 : units);
+      out[1] = units;
     }
   }
   if (text) {
@@ -255,8 +337,9 @@ int32_t pw_page_text(int32_t handle, int32_t index, int32_t max_chars, uint32_t*
   return result;
 }
 
-// Every character of the page, in pdfium's text order, as PageChar records: its Unicode value
-// (FPDFText_GetUnicode) and its tight box in page coordinates (FPDFText_GetCharBox).
+// Every character of the page, in pdfium's text order, as the PageChar records NextChar reads: its
+// Unicode value, U+0002 for a hyphen at a line end, and its tight box in page coordinates
+// (FPDFText_GetCharBox).
 // Writes a malloc'd array to `out[0]` and its length to `out[1]`.
 // Fails with PW_ERR_TEXT_TOO_LONG, before it allocates the array, when the page has more than
 // `max_chars` characters.
@@ -280,15 +363,12 @@ int32_t pw_page_chars(int32_t handle, int32_t index, int32_t max_chars, uint32_t
     if (!chars) {
       result = PW_ERR_ALLOC;
     } else {
-      for (int i = 0; i < count; ++i) {
-        double left = 0, right = 0, bottom = 0, top = 0;
-        FPDFText_GetCharBox(text, i, &left, &right, &bottom, &top);
-        chars[i] = {FPDFText_GetUnicode(text, i), static_cast<float>(left),
-                    static_cast<float>(bottom), static_cast<float>(right),
-                    static_cast<float>(top)};
+      uint32_t written = 0;
+      for (int i = 0; i < count;) {
+        chars[written++] = NextChar(text, count, &i);
       }
       out[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(chars));
-      out[1] = static_cast<uint32_t>(count);
+      out[1] = written;
     }
   }
   if (text) {
@@ -298,14 +378,16 @@ int32_t pw_page_chars(int32_t handle, int32_t index, int32_t max_chars, uint32_t
   return result;
 }
 
-// The page's text runs, in pdfium's order: the rectangle around each stretch of consecutive
-// characters from one text object, such as one Tj (FPDFText_CountRects, FPDFText_GetRect), each
-// with the text inside it (FPDFText_GetBoundedText), as pdfium-render's text segments are.
+// The page's text runs, in pdfium's order: each stretch of consecutive characters that one text
+// object, such as one Tj, drew, with the box around them.
+// The box is the one FPDFText_CountRects makes, which leaves out characters whose own box is
+// narrower or shorter than 0.01 points, such as the spaces and line breaks pdfium generates.
+// A run's text has those too when its object drew them, and the spaces that follow it on
+// its line.
 // Writes a malloc'd buffer to `out[0]`, holding `out[1]` PageSegment records followed by their
 // texts, `out[2]` UTF-16 units in all.
 // Fails with PW_ERR_TEXT_TOO_LONG, before it allocates the buffer, when the page has more than
-// `max_chars` characters, or its runs' texts together more than 4 * `max_chars` + 2 units, which
-// overlapping runs reach with fewer characters, since each holds the others' text.
+// `max_chars` characters.
 PW_EXPORT("pw_page_segments")
 int32_t pw_page_segments(int32_t handle, int32_t index, int32_t max_chars, uint32_t* out) {
   FPDF_PAGE page = FPDF_LoadPage(AsDocument(handle)->doc, index);
@@ -315,61 +397,53 @@ int32_t pw_page_segments(int32_t handle, int32_t index, int32_t max_chars, uint3
   int32_t result = 0;
   FPDF_TEXTPAGE text = FPDFText_LoadPage(page);
   int chars = text ? FPDFText_CountChars(text) : -1;
-  int count = chars < 0 ? 0 : FPDFText_CountRects(text, 0, -1);
-  PageSegment* segments = nullptr;
-  if (chars < 0 || count < 0) {
+  if (chars < 0) {
     result = PW_ERR_TEXT;
   } else if (chars > max_chars) {
     result = PW_ERR_TEXT_TOO_LONG;
-  } else if (!(segments = static_cast<PageSegment*>(calloc(count > 0 ? count : 1,
-                                                            sizeof(PageSegment))))) {
-    result = PW_ERR_ALLOC;
   } else {
-    // Overlapping runs can repeat characters, so their texts can outgrow the page's characters
-    // many times over; counting stops as soon as they pass the limit.
-    const uint64_t limit = 4 * static_cast<uint64_t>(max_chars) + 2;
-    uint64_t units = 0;
-    for (int i = 0; i < count && units <= limit; ++i) {
-      double left = 0, top = 0, right = 0, bottom = 0;
-      FPDFText_GetRect(text, i, &left, &top, &right, &bottom);
-      PageSegment& segment = segments[i];
-      segment = {static_cast<float>(left), static_cast<float>(bottom), static_cast<float>(right),
-                 static_cast<float>(top), 0};
-      int length = FPDFText_GetBoundedText(text, segment.left, segment.top, segment.right,
-                                           segment.bottom, nullptr, 0);
-      segment.units = length > 0 ? static_cast<uint32_t>(length) : 0;
-      units += segment.units;
-    }
-    // Two more bytes keep a page without runs from asking malloc for nothing, which may return
-    // null.
-    const uint64_t size = static_cast<uint64_t>(count) * sizeof(PageSegment) + units * 2 + 2;
-    const size_t records = static_cast<size_t>(count) * sizeof(PageSegment);
-    unsigned char* buffer = nullptr;
-    if (units > limit || size > SIZE_MAX) {
-      result = PW_ERR_TEXT_TOO_LONG;
-    } else if (!(buffer = static_cast<unsigned char*>(malloc(static_cast<size_t>(size))))) {
+    // Room for one run and two UTF-16 units per character, which is the most a page can have.
+    auto* segments = static_cast<PageSegment*>(
+        calloc(chars > 0 ? chars : 1, sizeof(PageSegment) + 2 * sizeof(unsigned short)));
+    if (!segments) {
       result = PW_ERR_ALLOC;
     } else {
-      // Each run's text goes after the records, and its record keeps how much was written.
-      auto* cursor = reinterpret_cast<unsigned short*>(buffer + records);
-      uint32_t written = 0;
-      for (int i = 0; i < count; ++i) {
-        PageSegment& segment = segments[i];
-        int length = segment.units == 0
-                         ? 0
-                         : FPDFText_GetBoundedText(text, segment.left, segment.top, segment.right,
-                                                   segment.bottom, cursor + written,
-                                                   static_cast<int>(segment.units));
-        segment.units = length > 0 ? static_cast<uint32_t>(length) : 0;
-        written += segment.units;
+      auto* texts = reinterpret_cast<unsigned short*>(segments + chars);
+      int count = 0;
+      uint32_t units = 0;
+      FPDF_PAGEOBJECT object = nullptr;
+      for (int i = 0; i < chars;) {
+        FPDF_PAGEOBJECT drawn_by = FPDFText_GetTextObject(text, i);
+        const PageChar c = NextChar(text, chars, &i);
+        if (c.right - c.left >= 0.01f && c.top - c.bottom >= 0.01f) {
+          if (count == 0 || drawn_by != object) {
+            object = drawn_by;
+            segments[count++] = {c.left, c.bottom, c.right, c.top, 0};
+          } else {
+            PageSegment& run = segments[count - 1];
+            run.left = std::min(run.left, c.left);
+            run.bottom = std::min(run.bottom, c.bottom);
+            run.right = std::max(run.right, c.right);
+            run.top = std::max(run.top, c.top);
+          }
+        } else if (c.unicode == '\r' || c.unicode == '\n') {
+          object = nullptr;  // The line is over, so what follows without a box belongs to no run.
+          continue;
+        } else if (drawn_by != object && (c.unicode != ' ' || !object)) {
+          continue;
+        }
+        if (count > 0 && c.unicode != 0) {
+          const uint32_t written = WriteUtf16(c.unicode, texts + units);
+          units += written;
+          segments[count - 1].units += written;
+        }
       }
-      memcpy(buffer, segments, records);
-      out[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(buffer));
+      memmove(segments + count, texts, units * sizeof(unsigned short));
+      out[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(segments));
       out[1] = static_cast<uint32_t>(count);
-      out[2] = written;
+      out[2] = units;
     }
   }
-  free(segments);
   if (text) {
     FPDFText_ClosePage(text);
   }

@@ -9,7 +9,8 @@ use indoc::formatdoc;
 use pdfium_wasm::CacheStatus;
 use pdfium_wasm::wasmtime::OptLevel;
 use pdfium_wasm::{
-    DisplayRect, Error, Limits, MODULE, PageGeometry, PageRect, PageSize, RenderedPage, Sandbox,
+    DisplayRect, Error, Limits, MODULE, PageChar, PageGeometry, PageRect, PageSize, PageWord,
+    RenderedPage, Sandbox,
 };
 
 #[test]
@@ -270,11 +271,10 @@ fn reads_text_runs() -> eyre::Result<()> {
     Ok(())
 }
 
-/// Six text objects drawn on top of each other are six runs whose texts each hold the others'
-/// characters: more units than `4 * max_chars + 2` allows, though the page has only `max_chars`
-/// characters. Each object has its own letters, since pdfium drops text drawn twice in one place.
+/// Six text objects drawn on top of each other are six runs, each with its own characters only.
+/// Each object has its own letters, since pdfium drops text drawn twice in one place.
 #[test]
-fn bounds_the_text_of_overlapping_runs() -> eyre::Result<()> {
+fn overlapping_runs_keep_their_own_text() -> eyre::Result<()> {
     let sandbox = Sandbox::new()?;
     let objects = [
         "abcdefghij",
@@ -289,18 +289,118 @@ fn bounds_the_text_of_overlapping_runs() -> eyre::Result<()> {
         .flat_map(|text| format!("BT /F1 12 Tf 72 700 Td ({text}) Tj ET\n").into_bytes())
         .collect();
     let mut document = sandbox.open(&one_page_pdf(&content), Limits::default())?;
-    let chars = document.page_chars(0, 1000)?.len();
-    let segments = document.page_text_segments(0, 1000)?;
-    let units: usize = segments.iter().map(|segment| segment.text.len()).sum();
-    assert_eq!(segments.len(), objects.len());
-    assert!(
-        units > 4 * chars + 2,
-        "{units} units from {chars} characters"
+    let texts: Vec<String> = document
+        .page_text_segments(0, 100)?
+        .into_iter()
+        .map(|segment| segment.text.trim_end().to_owned())
+        .collect();
+    assert_eq!(texts, objects);
+    Ok(())
+}
+
+/// What each call reads from one page of text-layer.pdf.
+struct TextLayer {
+    text: String,
+    chars: Vec<PageChar>,
+    words: Vec<PageWord>,
+    segments: Vec<String>,
+}
+
+impl TextLayer {
+    fn read(page: u32) -> eyre::Result<Self> {
+        let sandbox = Sandbox::new()?;
+        let mut document = sandbox.open(&fixture("text-layer.pdf")?, Limits::default())?;
+        Ok(Self {
+            text: document.page_text(page, 1000)?,
+            chars: document.page_chars(page, 1000)?,
+            words: document.page_words(page, 1000)?,
+            segments: document
+                .page_text_segments(page, 1000)?
+                .into_iter()
+                .map(|segment| segment.text)
+                .collect(),
+        })
+    }
+
+    fn characters(&self) -> String {
+        self.chars.iter().filter_map(|c| c.unicode).collect()
+    }
+
+    fn words(&self) -> Vec<&str> {
+        self.words.iter().map(|word| word.text.as_str()).collect()
+    }
+}
+
+/// Every call reads a hyphen at a line end as the hyphen the page shows, and the halves of the
+/// hyphenated word are two words, each with its box on its own line.
+#[test]
+fn a_hyphen_at_a_line_end_ends_its_word() -> eyre::Result<()> {
+    let page = TextLayer::read(0)?;
+    let text = "A line that ends in an exam-ple word and goes on";
+    assert_eq!(page.text, text);
+    assert_eq!(page.characters(), text);
+    assert_eq!(
+        page.segments,
+        ["A line that ends in an exam-", "ple word and goes on"]
     );
-    assert!(matches!(
-        document.page_text_segments(0, chars),
-        Err(Error::TextTooLong { page: 0, max_chars }) if max_chars == chars
-    ));
+    let halves: Vec<&PageWord> = page
+        .words
+        .iter()
+        .filter(|word| ["exam-", "ple"].contains(&word.text.as_str()))
+        .collect();
+    assert_eq!(halves.len(), 2, "{:?}", page.words);
+    for word in halves {
+        assert!(word.bounds.height() < 12.0, "{word:?}");
+    }
+    Ok(())
+}
+
+/// A character above U+FFFF, which pdfium lists as two surrogates, is one character to every call.
+#[test]
+fn reads_characters_above_the_bmp() -> eyre::Result<()> {
+    let page = TextLayer::read(1)?;
+    let lines = ["let \u{1d465}=2 and a\u{1d465}b", "ab\u{20bb7}cd"];
+    assert_eq!(page.text.lines().collect::<Vec<_>>(), lines);
+    assert_eq!(page.characters().lines().collect::<Vec<_>>(), lines);
+    assert_eq!(page.segments, lines);
+    assert_eq!(
+        page.words(),
+        ["let", "\u{1d465}=2", "and", "a\u{1d465}b", "ab\u{20bb7}cd"]
+    );
+    assert!(page.chars.iter().all(|c| c.unicode.is_some()));
+    Ok(())
+}
+
+/// Half of a surrogate pair is one replacement character, and the page keeps its other text.
+#[test]
+fn an_invalid_character_costs_no_other_text() -> eyre::Result<()> {
+    let page = TextLayer::read(2)?;
+    let lines = ["First line", "a \u{fffd} b", "Last line"];
+    assert_eq!(page.text.lines().collect::<Vec<_>>(), lines);
+    assert_eq!(page.segments, lines);
+    Ok(())
+}
+
+/// An emoji between right-to-left letters is one character, a glyph whose character code is 2 is not
+/// taken for a hyphen at a line end, and a run keeps its own spaces that pdfium gives no size, but
+/// not those of the next line.
+#[test]
+fn reads_unusual_characters() -> eyre::Result<()> {
+    let page = TextLayer::read(3)?;
+    let emoji = "\u{1f600}";
+    let product = "3 \u{fffd} 4";
+    assert_eq!(page.text.matches(emoji).count(), 1, "{:?}", page.text);
+    assert!(page.text.ends_with(product), "{:?}", page.text);
+    assert_eq!(page.characters(), page.text);
+    assert!(
+        page.segments
+            .starts_with(&["Table\u{a0}1".into(), "2".into()])
+    );
+    let lines: String = page.text.lines().map(str::trim_start).collect();
+    assert_eq!(page.segments.concat(), lines);
+    let words = page.words();
+    assert!(words.iter().any(|word| word.contains(emoji)), "{words:?}");
+    assert!(words.ends_with(&["3", "\u{fffd}", "4"]), "{words:?}");
     Ok(())
 }
 
@@ -329,7 +429,7 @@ fn ink_box(rendered: &RenderedPage) -> Option<DisplayRect> {
         }
     }
     let (w, h) = (pixel(width)?, pixel(height)?);
-    ink.left.is_finite().then(|| DisplayRect {
+    ink.left.is_finite().then_some(DisplayRect {
         left: ink.left / w,
         top: ink.top / h,
         right: ink.right / w,
