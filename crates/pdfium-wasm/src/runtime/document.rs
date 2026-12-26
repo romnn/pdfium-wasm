@@ -681,8 +681,9 @@ impl Document {
 
     /// Copies `count` pages, starting at `start`, into a new PDF and returns its bytes.
     ///
-    /// The pages keep their content, so text stays text; the new document has none of this one's
-    /// outline, form or metadata.
+    /// The pages look the same, with their form fields and hidden layers, and text stays text.
+    /// The new document has none of this one's outline or metadata, nor the form fields of other
+    /// pages.
     /// pdfium streams the PDF to the host as it saves it, so the copy takes no linear memory and
     /// the host holds at most `max_bytes` of it.
     ///

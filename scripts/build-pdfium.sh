@@ -41,6 +41,7 @@ rm -rf "$SRC/build/config/wasm"
 patch -p1 -d "$SRC" -i "$ROOT/patches/pdfium-binaries/pdfium-wasm.patch"
 patch -p1 -d "$SRC/build" -i "$ROOT/patches/pdfium-binaries/build-wasm.patch"
 patch -p1 -d "$SRC" -i "$ROOT/patches/no-font-subsetting.patch"
+patch -p1 -d "$SRC" -i "$ROOT/patches/copy-forms-and-layers.patch"
 mkdir -p "$SRC/build/config/wasm"
 cp "$ROOT/patches/wasm-config.gn" "$SRC/build/config/wasm/BUILD.gn"
 if [ -n "${SIMD:-}" ]; then

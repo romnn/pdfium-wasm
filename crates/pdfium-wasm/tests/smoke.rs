@@ -502,6 +502,29 @@ fn copies_a_page_range() -> eyre::Result<()> {
     Ok(())
 }
 
+/// A copied page looks like the original: its form fields keep their values, also those they
+/// inherit from a parent, and a layer that is off stays hidden.
+/// A field of a page that is not copied stays out of the copy.
+#[test]
+fn a_copied_page_looks_the_same() -> eyre::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let mut document = sandbox.open(&fixture("forms.pdf")?, Limits::default())?;
+    for page in 0..document.page_count()? {
+        let original = document.render_page(page, 72, 200)?;
+        assert!(ink_box(&original).is_some(), "page {page} is blank");
+        let copy = document.copy_pages(page, 1, 1024 * 1024)?;
+        let copied = sandbox
+            .open(&copy, Limits::default())?
+            .render_page(0, 72, 200)?;
+        assert!(copied.rgba == original.rgba, "page {page} looks different");
+        let holds_other_value = copy
+            .windows(b"elsewhere".len())
+            .any(|bytes| bytes == b"elsewhere");
+        assert_eq!(holds_other_value, page == 2, "page {page}");
+    }
+    Ok(())
+}
+
 /// A PDF of one page whose content stream is `bytes` of noise, which pdfium cannot compress
 /// much when it saves a copy.
 fn noise_pdf(bytes: usize) -> Vec<u8> {

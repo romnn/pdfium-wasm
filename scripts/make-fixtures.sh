@@ -6,7 +6,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 OUT="$ROOT/crates/pdfium-wasm/tests/fixtures"
 mkdir -p "$OUT"
-for script in make_text make_geometry make_words make_text_layer make_hostile make_fonts make_malformed; do
+for script in make_text make_geometry make_words make_text_layer make_forms make_hostile make_fonts \
+  make_malformed; do
   python3 -I "$ROOT/scripts/fixtures/$script.py" "$OUT"
 done
 # broken-cmap.pdf embeds a modified DejaVu Sans, whose license travels with it.
