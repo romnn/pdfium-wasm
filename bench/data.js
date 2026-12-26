@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797655248791,
+  "lastUpdate": 1798249868368,
   "repoUrl": "https://github.com/romnn/pdfium-wasm",
   "entries": {
     "pdfium-wasm": [
@@ -6892,6 +6892,306 @@ window.BENCHMARK_DATA = {
           {
             "name": "scan/render/wasm heap",
             "value": 23.24,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"scan\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "scan/render/wasm guest-memory",
+            "value": 22.06,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"scan\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"guest-memory\",\"label\":\"Guest memory\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"the instance's linear memory after the request\"}"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "roman.dahm@gmx.de",
+            "name": "Roman Dahm",
+            "username": "romnn"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9089cff515c49956cc56c3011a9fa9c9e4ccbcc9",
+          "message": "fix(shim): return the text a page shows, in time that grows with the page (#45)",
+          "timestamp": "2026-12-26T02:35:01+01:00",
+          "tree_id": "4a3d34d4c51b86194170b7c402d524da1062c570",
+          "url": "https://github.com/romnn/pdfium-wasm/commit/9089cff515c49956cc56c3011a9fa9c9e4ccbcc9"
+        },
+        "date": 1798249868012,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "module/compile/wasm wall",
+            "value": 1119.3,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"module\",\"operation\":\"compile\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 3 compiles; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/text/native wall",
+            "value": 0.293,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"text\",\"engine\":\"native\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 10 batches; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/text/native rss",
+            "value": 17,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"text\",\"engine\":\"native\"},\"metric\":{\"id\":\"rss\",\"label\":\"Peak RSS\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"median of 10 processes; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/text/native instructions",
+            "value": 5431950,
+            "unit": "instructions",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"text\",\"engine\":\"native\"},\"metric\":{\"id\":\"instructions\",\"label\":\"Instructions\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one callgrind run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/text/native heap",
+            "value": 0.17,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"text\",\"engine\":\"native\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/text/wasm wall",
+            "value": 0.738,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"text\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 10 batches; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/text/wasm rss",
+            "value": 34,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"text\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"rss\",\"label\":\"Peak RSS\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"median of 10 processes; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/text/wasm instructions",
+            "value": 10537886,
+            "unit": "instructions",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"text\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"instructions\",\"label\":\"Instructions\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one callgrind run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/text/wasm heap",
+            "value": 23.24,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"text\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/text/wasm guest-memory",
+            "value": 16,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"text\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"guest-memory\",\"label\":\"Guest memory\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"the instance's linear memory after the request\"}"
+          },
+          {
+            "name": "fixture/render/native wall",
+            "value": 1.401,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 10 batches; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/render/native rss",
+            "value": 32,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"rss\",\"label\":\"Peak RSS\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"median of 10 processes; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/render/native instructions",
+            "value": 16458117,
+            "unit": "instructions",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"instructions\",\"label\":\"Instructions\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one callgrind run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/render/native heap",
+            "value": 14.96,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/render/wasm wall",
+            "value": 5.68,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 10 batches; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/render/wasm rss",
+            "value": 45.2,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"rss\",\"label\":\"Peak RSS\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"median of 10 processes; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/render/wasm instructions",
+            "value": 39809991,
+            "unit": "instructions",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"instructions\",\"label\":\"Instructions\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one callgrind run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/render/wasm heap",
+            "value": 23.24,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "fixture/render/wasm guest-memory",
+            "value": 17.25,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"fixture\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"guest-memory\",\"label\":\"Guest memory\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"the instance's linear memory after the request\"}"
+          },
+          {
+            "name": "arxiv/text/native wall",
+            "value": 8.509,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"text\",\"engine\":\"native\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 10 batches; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/text/native rss",
+            "value": 22.1,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"text\",\"engine\":\"native\"},\"metric\":{\"id\":\"rss\",\"label\":\"Peak RSS\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"median of 10 processes; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/text/native instructions",
+            "value": 120423543,
+            "unit": "instructions",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"text\",\"engine\":\"native\"},\"metric\":{\"id\":\"instructions\",\"label\":\"Instructions\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one callgrind run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/text/native heap",
+            "value": 4.93,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"text\",\"engine\":\"native\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/text/wasm wall",
+            "value": 14.228,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"text\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 10 batches; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/text/wasm rss",
+            "value": 36.2,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"text\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"rss\",\"label\":\"Peak RSS\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"median of 10 processes; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/text/wasm instructions",
+            "value": 185292331,
+            "unit": "instructions",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"text\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"instructions\",\"label\":\"Instructions\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one callgrind run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/text/wasm heap",
+            "value": 25.35,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"text\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/text/wasm guest-memory",
+            "value": 16,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"text\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"guest-memory\",\"label\":\"Guest memory\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"the instance's linear memory after the request\"}"
+          },
+          {
+            "name": "arxiv/render/native wall",
+            "value": 24.946,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 10 batches; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/render/native rss",
+            "value": 51.3,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"rss\",\"label\":\"Peak RSS\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"median of 10 processes; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/render/native instructions",
+            "value": 483931387,
+            "unit": "instructions",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"instructions\",\"label\":\"Instructions\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one callgrind run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/render/native heap",
+            "value": 31.16,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/render/wasm wall",
+            "value": 69.136,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 10 batches; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/render/wasm rss",
+            "value": 67.3,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"rss\",\"label\":\"Peak RSS\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"median of 10 processes; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/render/wasm instructions",
+            "value": 1105989530,
+            "unit": "instructions",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"instructions\",\"label\":\"Instructions\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one callgrind run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/render/wasm heap",
+            "value": 25.35,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "arxiv/render/wasm guest-memory",
+            "value": 38.19,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"arxiv\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"guest-memory\",\"label\":\"Guest memory\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"the instance's linear memory after the request\"}"
+          },
+          {
+            "name": "scan/render/native wall",
+            "value": 37.845,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"scan\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 10 batches; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "scan/render/native rss",
+            "value": 33.2,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"scan\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"rss\",\"label\":\"Peak RSS\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"median of 10 processes; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "scan/render/native instructions",
+            "value": 666387378,
+            "unit": "instructions",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"scan\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"instructions\",\"label\":\"Instructions\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one callgrind run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "scan/render/native heap",
+            "value": 15.95,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"scan\",\"operation\":\"render\",\"engine\":\"native\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "scan/render/wasm wall",
+            "value": 48.841,
+            "unit": "ms",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"scan\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"wall\",\"label\":\"Wall time\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"cpu\":\"EPYC 9V45\"}},\"text\":\"median of 10 batches; AMD EPYC 9V45 96-Core Processor; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "scan/render/wasm rss",
+            "value": 50,
+            "unit": "MiB",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"scan\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"rss\",\"label\":\"Peak RSS\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\"}},\"text\":\"median of 10 processes; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "scan/render/wasm instructions",
+            "value": 1109246988,
+            "unit": "instructions",
+            "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"scan\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"instructions\",\"label\":\"Instructions\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one callgrind run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
+          },
+          {
+            "name": "scan/render/wasm heap",
+            "value": 23.25,
             "unit": "MiB",
             "extra": "{\"benchtrail\":{\"version\":1,\"dimensions\":{\"document\":\"scan\",\"operation\":\"render\",\"engine\":\"wasm\"},\"metric\":{\"id\":\"heap\",\"label\":\"Peak heap\",\"direction\":\"lower\"},\"environment\":{\"rustc\":\"rustc 1.100.0 (0ef1bc386 2026-11-09)\",\"valgrind\":\"valgrind-3.22.0\"}},\"text\":\"one massif run; valgrind-3.22.0; rustc 1.100.0 (0ef1bc386 2026-11-09)\"}"
           },
