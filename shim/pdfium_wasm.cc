@@ -44,6 +44,8 @@ struct Document {
   FPDF_FORMHANDLE form;  // Null unless the document has a form, as in pdfium-render.
   FPDF_FORMFILLINFO form_info;
   unsigned char* bytes;  // pdfium reads the document from here until it is closed.
+  FPDF_PAGE page;        // The page loaded last, or null.
+  int32_t page_index;
 };
 
 // The host's fallback font for CJK text, read on demand; its size is 0 when there is none.
@@ -99,6 +101,20 @@ FPDF_SYSFONTINFO g_font_info = {};
 
 Document* AsDocument(int32_t handle) {
   return reinterpret_cast<Document*>(static_cast<uintptr_t>(handle));
+}
+
+// The page at `index`, or null when it cannot be loaded.
+// The document keeps it until another page is asked for, since loading a page parses all of its
+// content.
+FPDF_PAGE LoadPage(Document* document, int32_t index) {
+  if (!document->page || document->page_index != index) {
+    if (document->page) {
+      FPDF_ClosePage(document->page);
+    }
+    document->page = FPDF_LoadPage(document->doc, index);
+    document->page_index = index;
+  }
+  return document->page;
 }
 
 // One character of a page, as pw_page_chars writes it.
@@ -273,7 +289,7 @@ PW_EXPORT("pw_page_size") int32_t pw_page_size(int32_t handle, int32_t index, fl
 // `max_chars` characters.
 PW_EXPORT("pw_page_text")
 int32_t pw_page_text(int32_t handle, int32_t index, int32_t max_chars, uint32_t* out) {
-  FPDF_PAGE page = FPDF_LoadPage(AsDocument(handle)->doc, index);
+  FPDF_PAGE page = LoadPage(AsDocument(handle), index);
   if (!page) {
     return PW_ERR_PAGE;
   }
@@ -333,7 +349,6 @@ int32_t pw_page_text(int32_t handle, int32_t index, int32_t max_chars, uint32_t*
   if (text) {
     FPDFText_ClosePage(text);
   }
-  FPDF_ClosePage(page);
   return result;
 }
 
@@ -345,7 +360,7 @@ int32_t pw_page_text(int32_t handle, int32_t index, int32_t max_chars, uint32_t*
 // `max_chars` characters.
 PW_EXPORT("pw_page_chars")
 int32_t pw_page_chars(int32_t handle, int32_t index, int32_t max_chars, uint32_t* out) {
-  FPDF_PAGE page = FPDF_LoadPage(AsDocument(handle)->doc, index);
+  FPDF_PAGE page = LoadPage(AsDocument(handle), index);
   if (!page) {
     return PW_ERR_PAGE;
   }
@@ -374,7 +389,6 @@ int32_t pw_page_chars(int32_t handle, int32_t index, int32_t max_chars, uint32_t
   if (text) {
     FPDFText_ClosePage(text);
   }
-  FPDF_ClosePage(page);
   return result;
 }
 
@@ -390,7 +404,7 @@ int32_t pw_page_chars(int32_t handle, int32_t index, int32_t max_chars, uint32_t
 // `max_chars` characters.
 PW_EXPORT("pw_page_segments")
 int32_t pw_page_segments(int32_t handle, int32_t index, int32_t max_chars, uint32_t* out) {
-  FPDF_PAGE page = FPDF_LoadPage(AsDocument(handle)->doc, index);
+  FPDF_PAGE page = LoadPage(AsDocument(handle), index);
   if (!page) {
     return PW_ERR_PAGE;
   }
@@ -447,7 +461,6 @@ int32_t pw_page_segments(int32_t handle, int32_t index, int32_t max_chars, uint3
   if (text) {
     FPDFText_ClosePage(text);
   }
-  FPDF_ClosePage(page);
   return result;
 }
 
@@ -456,7 +469,7 @@ int32_t pw_page_segments(int32_t handle, int32_t index, int32_t max_chars, uint3
 // right, top, and its intrinsic clockwise rotation in quarter turns (FPDFPage_GetRotation) to
 // `out[4]`, as an int32.
 PW_EXPORT("pw_page_geometry") int32_t pw_page_geometry(int32_t handle, int32_t index, float* out) {
-  FPDF_PAGE page = FPDF_LoadPage(AsDocument(handle)->doc, index);
+  FPDF_PAGE page = LoadPage(AsDocument(handle), index);
   if (!page) {
     return PW_ERR_PAGE;
   }
@@ -472,7 +485,6 @@ PW_EXPORT("pw_page_geometry") int32_t pw_page_geometry(int32_t handle, int32_t i
     memcpy(&out[4], &turns, sizeof(turns));
     result = 0;
   }
-  FPDF_ClosePage(page);
   return result;
 }
 
@@ -525,13 +537,12 @@ int32_t pw_render(int32_t handle, int32_t index, int32_t width, int32_t height, 
     return PW_ERR_BOUNDS;
   }
   Document* document = AsDocument(handle);
-  FPDF_PAGE page = FPDF_LoadPage(document->doc, index);
+  FPDF_PAGE page = LoadPage(document, index);
   if (!page) {
     return PW_ERR_PAGE;
   }
   FPDF_BITMAP bitmap = FPDFBitmap_CreateEx(width, height, FPDFBitmap_BGRA, nullptr, 0);
   if (!bitmap) {
-    FPDF_ClosePage(page);
     return PW_ERR_ALLOC;
   }
   FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xFFFFFFFF);
@@ -540,7 +551,6 @@ int32_t pw_render(int32_t handle, int32_t index, int32_t width, int32_t height, 
   if (document->form) {
     FPDF_FFLDraw(document->form, bitmap, page, 0, 0, width, height, 0, flags);
   }
-  FPDF_ClosePage(page);
   out[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(bitmap));
   out[1] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(FPDFBitmap_GetBuffer(bitmap)));
   return 0;

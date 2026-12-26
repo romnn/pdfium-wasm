@@ -15,6 +15,8 @@
 - **Copied pages keep their form fields and hidden layers.** A page `Document::copy_pages` copies
   renders as the original does: values typed into a form stay visible, and layers that are off
   stay hidden. The copy has only the form fields on its own pages.
+- **Calls in a row on one page parse it once.** A `Document` keeps the page it read last until
+  another one is asked for.
 
 ## v0.3.0
 
